@@ -9,9 +9,11 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Eye,
   Image as ImageIcon,
   Play,
   Plus,
+  Printer,
   Trash2,
   Upload,
   X,
@@ -19,7 +21,7 @@ import {
 import type { ChromeMode, DeckDocument, DeckSlide, SlideLayout } from '../types/office';
 import { SAMPLE_ASSETS } from '../data/samples';
 import { estimateDeckMemory } from '../lib/memoryModel';
-import { exportDeckOdp, exportDeckPptx } from '../lib/formats';
+import { exportDeckHtml, exportDeckOdp, exportDeckPptx } from '../lib/formats';
 import { MemorySidebarPanel } from './MemorySidebarPanel';
 
 interface DeckModuleProps {
@@ -32,6 +34,7 @@ interface DeckModuleProps {
 export function DeckModule({ doc, onChange, chromeMode, onToggleChrome }: DeckModuleProps) {
   const [activeIdx, setActiveIdx] = useState<number>(0);
   const [presenting, setPresenting] = useState<boolean>(false);
+  const [previewSaved, setPreviewSaved] = useState<boolean>(false);
   const [showExportMenu, setShowExportMenu] = useState<boolean>(false);
   const [failedImg, setFailedImg] = useState<Record<string, boolean>>({});
   const imgInputRef = useRef<HTMLInputElement>(null);
@@ -217,6 +220,15 @@ export function DeckModule({ doc, onChange, chromeMode, onToggleChrome }: DeckMo
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setPreviewSaved((v) => !v)}
+            className={toolBtn(previewSaved)}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>{previewSaved ? 'Edit Slide' : 'Preview as Saved'}</span>
+          </button>
+
           <button type="button" onClick={onToggleChrome} className={toolBtn(isWin95)}>
             <span>{isWin95 ? 'Win95 Classic' : 'Win11 Neutral'}</span>
           </button>
@@ -245,7 +257,7 @@ export function DeckModule({ doc, onChange, chromeMode, onToggleChrome }: DeckMo
             </button>
             {showExportMenu && (
               <div
-                className={`absolute right-0 mt-1.5 w-52 z-30 py-1 ${
+                className={`absolute right-0 mt-1.5 w-56 z-30 py-1 ${
                   isWin95 ? 'win95-raised' : 'bg-white border border-slate-200 rounded-lg shadow-lg'
                 }`}
               >
@@ -272,6 +284,18 @@ export function DeckModule({ doc, onChange, chromeMode, onToggleChrome }: DeckMo
                   }`}
                 >
                   PowerPoint OOXML (.pptx)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportDeckHtml(doc);
+                    setShowExportMenu(false);
+                  }}
+                  className={`w-full text-left px-3 py-2 text-xs whitespace-nowrap cursor-pointer ${
+                    isWin95 ? 'text-black hover:bg-[#000080] hover:text-white' : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Standalone Web Handout (.html)
                 </button>
               </div>
             )}
@@ -330,7 +354,81 @@ export function DeckModule({ doc, onChange, chromeMode, onToggleChrome }: DeckMo
             isWin95 ? 'bg-[#808080]' : 'bg-slate-100'
           }`}
         >
-          {slide && (
+          {previewSaved ? (
+            <div className="w-full max-w-4xl space-y-6">
+              <div className="flex items-center justify-between text-xs text-slate-600">
+                <span>Saved Deck Handout Preview ({doc.slides.length} slides — exact export layout)</span>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 bg-slate-900 text-white rounded-md flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Handout</span>
+                </button>
+              </div>
+              {doc.slides.map((s, idx) => (
+                <article
+                  key={s.id}
+                  className="w-full aspect-[16/9] bg-white border border-slate-300 shadow-sm p-10 flex flex-col justify-between"
+                >
+                  <div>
+                    <h2 className="text-2xl font-bold text-slate-900">{s.title}</h2>
+                    {s.subtitle && <p className="mt-1 text-sm text-slate-500">{s.subtitle}</p>}
+                  </div>
+                  <div className="flex-1 flex items-center my-4">
+                    {s.layout === 'table' && s.tableRows ? (
+                      <table className="w-full border-collapse text-xs">
+                        <tbody>
+                          {s.tableRows.map((row, ri) => (
+                            <tr key={ri} className={ri === 0 ? 'bg-slate-100 font-semibold' : ''}>
+                              {row.map((c, ci) => (
+                                <td key={ci} className="border border-slate-300 px-3 py-2">
+                                  {c}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : s.layout === 'media' && s.imageSrc ? (
+                      <div className="grid grid-cols-2 gap-6 items-center w-full">
+                        <ul className="space-y-2 text-sm text-slate-800">
+                          {s.bullets.map((b, bi) => (
+                            <li key={bi} className="flex gap-2">
+                              <span className="text-blue-700">•</span>
+                              <span>{b}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        <img
+                          src={s.imageSrc}
+                          alt={s.imageCaption || s.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full max-h-56 object-cover border border-slate-200"
+                        />
+                      </div>
+                    ) : (
+                      <ul className="space-y-2.5 text-base text-slate-800">
+                        {s.bullets.map((b, bi) => (
+                          <li key={bi} className="flex gap-2.5">
+                            <span className="text-blue-700">•</span>
+                            <span>{b}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-400 border-t border-slate-100 pt-2">
+                    <span>{doc.title}</span>
+                    <span>
+                      Slide {idx + 1} of {doc.slides.length}
+                    </span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : slide && (
             <>
               <div
                 className={`w-full max-w-4xl aspect-[16/9] p-8 md:p-12 flex flex-col justify-between ${

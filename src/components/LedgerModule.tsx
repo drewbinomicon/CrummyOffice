@@ -13,6 +13,7 @@ import {
   KeyRound,
   Play,
   Plus,
+  Printer,
   Search,
   Table2,
   Trash2,
@@ -26,6 +27,7 @@ import type {
 } from '../types/office';
 import { estimateLedgerMemory } from '../lib/memoryModel';
 import {
+  buildLedgerSqlScript,
   exportLedgerJson,
   exportLedgerOdb,
   exportLedgerSql,
@@ -40,7 +42,7 @@ interface LedgerModuleProps {
   onToggleChrome: () => void;
 }
 
-type LedgerView = 'grid' | 'form' | 'schema' | 'query';
+type LedgerView = 'grid' | 'form' | 'schema' | 'query' | 'report';
 
 interface QueryResult {
   columns: string[];
@@ -337,6 +339,7 @@ export function LedgerModule({ db, onChange, chromeMode, onToggleChrome }: Ledge
                 { id: 'form', label: 'Record Form' },
                 { id: 'schema', label: 'Schema' },
                 { id: 'query', label: 'SQL Query' },
+                { id: 'report', label: 'Saved Preview' },
               ] as const
             ).map((tab) => (
               <button
@@ -940,6 +943,66 @@ export function LedgerModule({ db, onChange, chromeMode, onToggleChrome }: Ledge
                   </table>
                 </div>
               )}
+            </div>
+          )}
+
+          {view === 'report' && (
+            <div className="max-w-4xl mx-auto space-y-6">
+              <div className="flex items-center justify-between text-xs text-slate-600">
+                <span>Saved Database Report &amp; SQL Export Preview ({db.tables.length} tables)</span>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 bg-slate-900 text-white rounded-md flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Report</span>
+                </button>
+              </div>
+              <article className="bg-white border border-slate-300 shadow-sm p-8 space-y-6">
+                <header className="border-b border-slate-200 pb-3 flex items-baseline justify-between">
+                  <div>
+                    <h1 className="text-lg font-bold text-slate-900">{db.title}</h1>
+                    <p className="text-xs text-slate-500">CrummyOffice Ledger · Printable Relational Report</p>
+                  </div>
+                  <span className="text-xs font-mono text-slate-400">{db.tables.length} tables</span>
+                </header>
+                {db.tables.map((t) => (
+                  <section key={t.id} className="space-y-2">
+                    <h2 className="text-sm font-bold text-slate-900">
+                      {t.name} <span className="font-normal text-slate-500">({t.rows.length} rows)</span>
+                    </h2>
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-100">
+                          {t.columns.map((col) => (
+                            <th key={col.id} className="border border-slate-300 px-2.5 py-1.5 text-left font-semibold">
+                              {col.name}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {t.rows.map((r, ri) => (
+                          <tr key={ri}>
+                            {t.columns.map((col) => (
+                              <td key={col.id} className="border border-slate-300 px-2.5 py-1.5 tabular-nums">
+                                {r[col.name] ?? ''}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </section>
+                ))}
+                <section className="pt-4 border-t border-slate-200 space-y-2">
+                  <h2 className="text-xs font-semibold text-slate-700">Exact Saved SQL Script (.sql)</h2>
+                  <pre className="p-3 bg-slate-950 text-slate-100 font-mono text-[11px] overflow-x-auto rounded max-h-64">
+                    {buildLedgerSqlScript(db)}
+                  </pre>
+                </section>
+              </article>
             </div>
           )}
         </main>

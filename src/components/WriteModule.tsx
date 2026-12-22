@@ -12,7 +12,9 @@ import {
   ArrowUp,
   Bold,
   Code,
+  Columns2,
   Download,
+  Eye,
   Heading1,
   Heading2,
   Image as ImageIcon,
@@ -54,6 +56,8 @@ export function WriteModule({ doc, onChange, chromeMode, onToggleChrome }: Write
   const [lazyImages, setLazyImages] = useState<boolean>(true);
   const [showImagePicker, setShowImagePicker] = useState<boolean>(false);
   const [showExportMenu, setShowExportMenu] = useState<boolean>(false);
+  const [previewMode, setPreviewMode] = useState<'edit' | 'split' | 'preview'>('split');
+  const [paperSize, setPaperSize] = useState<'letter' | 'a4'>('letter');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const imageInputRef = useRef<HTMLInputElement>(null);
 
@@ -387,6 +391,37 @@ export function WriteModule({ doc, onChange, chromeMode, onToggleChrome }: Write
 
           <button
             type="button"
+            onClick={() =>
+              setPreviewMode((m) => (m === 'split' ? 'preview' : m === 'preview' ? 'edit' : 'split'))
+            }
+            className={toolBtn(previewMode !== 'edit')}
+            title="Cycle between Split Saved Preview, Full Saved Preview, and Editor Only"
+          >
+            {previewMode === 'split' ? (
+              <Columns2 className="w-3.5 h-3.5" />
+            ) : (
+              <Eye className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {previewMode === 'split'
+                ? 'Split Preview'
+                : previewMode === 'preview'
+                  ? 'Saved Preview'
+                  : 'Preview Off'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPaperSize((p) => (p === 'letter' ? 'a4' : 'letter'))}
+            className={toolBtn(false)}
+            title="Toggle US Letter vs A4 paper geometry"
+          >
+            <span>{paperSize === 'letter' ? 'US Letter' : 'A4'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleChrome}
             className={toolBtn(isWin95)}
             title="Switch between Windows 11 Neutral and Windows 95 Classic chrome"
@@ -603,7 +638,7 @@ export function WriteModule({ doc, onChange, chromeMode, onToggleChrome }: Write
 
         {/* Centered Document Paper Canvas */}
         <main
-          className={`flex-1 overflow-y-auto p-6 md:p-10 ${
+          className={`${previewMode === 'preview' ? 'hidden' : 'flex-1'} overflow-y-auto p-6 md:p-10 ${
             isWin95 ? 'bg-[#808080]' : 'bg-slate-100'
           }`}
         >
@@ -896,7 +931,165 @@ export function WriteModule({ doc, onChange, chromeMode, onToggleChrome }: Write
               </button>
             </div>
           </div>
+          {previewMode === 'preview' && (
+            <div className="sr-only">Editor hidden in full preview mode</div>
+          )}
         </main>
+
+        {/* Live Saved-Document / Print Preview Pane (Folio PdfPreview style) */}
+        {previewMode !== 'edit' && (
+          <aside
+            className={`no-print overflow-y-auto border-l p-5 md:p-7 flex flex-col items-center ${
+              previewMode === 'preview' ? 'flex-1' : 'hidden lg:flex w-[44%] max-w-[620px] shrink-0'
+            } ${isWin95 ? 'bg-[#808080] border-[#404040]' : 'bg-slate-200/80 border-slate-300'}`}
+          >
+            <div className="w-full max-w-[680px] flex items-center justify-between mb-3 text-xs text-slate-600">
+              <span className="font-medium">
+                Saved Document Preview ({paperSize === 'letter' ? '8.5 × 11 in' : '210 × 297 mm'})
+              </span>
+              <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                {stats.pages} {stats.pages === 1 ? 'page' : 'pages'} · {stats.words} words
+              </span>
+            </div>
+
+            <article
+              className={`w-full bg-white border border-slate-300 shadow-md px-8 md:px-12 py-10 flex flex-col justify-between ${
+                paperSize === 'letter' ? 'max-w-[680px] min-h-[860px]' : 'max-w-[640px] min-h-[900px]'
+              } ${fontClass}`}
+              style={{ fontSize: `${Math.max(12, doc.fontSizePx - 1)}px` }}
+            >
+              <div>
+                <header className="flex items-center justify-between text-[11px] text-slate-400 border-b border-slate-200 pb-2 mb-6 font-sans">
+                  <span className="truncate">{doc.title}</span>
+                  <span>CrummyOffice Folio</span>
+                </header>
+
+                <div className="space-y-3.5">
+                  {doc.blocks.map((block) => {
+                    const alignClass =
+                      block.align === 'center'
+                        ? 'text-center'
+                        : block.align === 'right'
+                          ? 'text-right'
+                          : 'text-left';
+                    if (block.type === 'heading1') {
+                      return (
+                        <h1
+                          key={block.id}
+                          className={`font-sans text-2xl font-bold text-slate-900 tracking-tight leading-snug ${alignClass}`}
+                        >
+                          {block.text}
+                        </h1>
+                      );
+                    }
+                    if (block.type === 'heading2') {
+                      return (
+                        <h2
+                          key={block.id}
+                          className={`font-sans text-lg font-semibold text-slate-900 pt-2 ${alignClass}`}
+                        >
+                          {block.text}
+                        </h2>
+                      );
+                    }
+                    if (block.type === 'heading3') {
+                      return (
+                        <h3
+                          key={block.id}
+                          className={`font-sans text-base font-semibold text-slate-800 pt-1 ${alignClass}`}
+                        >
+                          {block.text}
+                        </h3>
+                      );
+                    }
+                    if (block.type === 'bullet') {
+                      return (
+                        <div key={block.id} className="flex items-start gap-2 pl-4 text-slate-800 leading-relaxed">
+                          <span className="text-slate-500">•</span>
+                          <span className={`${block.bold ? 'font-bold' : ''} ${block.italic ? 'italic' : ''}`}>
+                            {block.text}
+                          </span>
+                        </div>
+                      );
+                    }
+                    if (block.type === 'quote') {
+                      return (
+                        <blockquote
+                          key={block.id}
+                          className="bg-slate-50 border border-slate-200 px-4 py-2.5 italic text-slate-700 text-sm"
+                        >
+                          {block.text}
+                        </blockquote>
+                      );
+                    }
+                    if (block.type === 'code') {
+                      return (
+                        <pre
+                          key={block.id}
+                          className="font-mono text-xs bg-slate-900 text-slate-100 px-4 py-3 overflow-x-auto rounded-xs"
+                        >
+                          <code>{block.text}</code>
+                        </pre>
+                      );
+                    }
+                    if (block.type === 'table' && block.rows) {
+                      return (
+                        <table key={block.id} className="w-full border-collapse text-xs my-2">
+                          <tbody>
+                            {block.rows.map((row, ri) => (
+                              <tr key={ri} className={ri === 0 && block.hasHeader ? 'bg-slate-100 font-semibold' : ''}>
+                                {row.map((cell, ci) => (
+                                  <td key={ci} className="border border-slate-300 px-2.5 py-1.5 text-slate-800">
+                                    {cell}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      );
+                    }
+                    if (block.type === 'image') {
+                      return (
+                        <figure key={block.id} className="my-3 text-center">
+                          {block.src && (
+                            <img
+                              src={block.src}
+                              alt={block.alt || 'Embedded Figure'}
+                              referrerPolicy="no-referrer"
+                              style={{ width: `${block.widthPercent || 85}%` }}
+                              className="mx-auto border border-slate-200"
+                            />
+                          )}
+                          {(block.caption || block.alt) && (
+                            <figcaption className="mt-1.5 text-[11px] italic text-slate-500 font-sans">
+                              {block.caption || block.alt}
+                            </figcaption>
+                          )}
+                        </figure>
+                      );
+                    }
+                    return (
+                      <p
+                        key={block.id}
+                        className={`text-slate-800 leading-relaxed ${alignClass} ${
+                          block.bold ? 'font-bold' : ''
+                        } ${block.italic ? 'italic' : ''} ${block.underline ? 'underline' : ''}`}
+                      >
+                        {block.text}
+                      </p>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <footer className="mt-10 pt-2 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-400 font-sans">
+                <span>Export-accurate preview (.odt / .docx / .html / .pdf)</span>
+                <span>Page 1 of {stats.pages}</span>
+              </footer>
+            </article>
+          </aside>
+        )}
       </div>
     </div>
   );

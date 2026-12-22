@@ -55,11 +55,21 @@ export interface WriteDocument {
 /* ---------------- 2. TALLY (Spreadsheet) ---------------- */
 export type CellFormat = 'general' | 'number' | 'currency' | 'percent';
 
+export interface CalcCellImage {
+  src: string;
+  name: string;
+  widthPx?: number;
+  heightPx?: number;
+}
+
 export interface CalcCell {
   raw: string;
   bold?: boolean;
+  italic?: boolean;
   align?: 'left' | 'center' | 'right';
   format?: CellFormat;
+  comment?: string;
+  image?: CalcCellImage;
 }
 
 export interface CalcSheet {
@@ -68,6 +78,8 @@ export interface CalcSheet {
   cols: number;
   // Sparse map: key is "R,C" (0-indexed). Empty cells allocate 0 bytes.
   cells: Record<string, CalcCell>;
+  // Optional custom row heights (e.g. expanded rows holding embedded images)
+  rowHeights?: Record<number, number>;
 }
 
 /* ---------------- 3. LANTERN (Presentations) ---------------- */
@@ -91,7 +103,7 @@ export interface DeckDocument {
 }
 
 /* ---------------- 4. SKETCH (Vector Graphics) ---------------- */
-export type DrawShapeKind = 'rect' | 'rounded' | 'ellipse' | 'diamond' | 'text' | 'arrow';
+export type DrawShapeKind = 'rect' | 'rounded' | 'ellipse' | 'diamond' | 'text' | 'arrow' | 'image';
 
 export interface DrawShape {
   id: string;
@@ -104,6 +116,7 @@ export interface DrawShape {
   fill: string;
   stroke: string;
   textColor: string;
+  imageSrc?: string;
 }
 
 export interface DrawDocument {

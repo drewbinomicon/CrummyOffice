@@ -503,7 +503,8 @@ function getUsedBounds(sheet: CalcSheet): { maxRow: number; maxCol: number } {
   let maxRow = 0;
   let maxCol = 0;
   for (const key of Object.keys(sheet.cells)) {
-    if (!sheet.cells[key]?.raw.trim()) continue;
+    const cell = sheet.cells[key];
+    if (!cell || (!cell.raw.trim() && !cell.image)) continue;
     const [r, c] = key.split(',').map(Number);
     if (r > maxRow) maxRow = r;
     if (c > maxCol) maxCol = c;
@@ -514,14 +515,9 @@ function getUsedBounds(sheet: CalcSheet): { maxRow: number; maxCol: number } {
 export async function exportCalcOds(sheet: CalcSheet) {
   const zip = new JSZip();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.spreadsheet', { compression: 'STORE' });
-  zip.file(
-    'META-INF/manifest.xml',
-    `<?xml version="1.0" encoding="UTF-8"?>
-<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
-  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
-  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
-</manifest:manifest>`
-  );
+
+  const mediaManifestEntries: string[] = [];
+  let imgIdx = 1;
 
   const { maxRow, maxCol } = getUsedBounds(sheet);
   const rowsXml: string[] = [];
@@ -529,22 +525,46 @@ export async function exportCalcOds(sheet: CalcSheet) {
     const cellsXml: string[] = [];
     for (let c = 0; c <= maxCol; c++) {
       const cell = sheet.cells[cellKey(r, c)];
-      const val = evaluateCell(sheet, r, c);
-      if (!cell || !cell.raw.trim()) {
+      const val = cell?.raw ? evaluateCell(sheet, r, c) : '';
+      let drawXml = '';
+      if (cell?.image?.src) {
+        const payload = await fetchImagePayload(cell.image.src);
+        if (payload) {
+          const picPath = `Pictures/cell_img_${imgIdx}.${payload.ext}`;
+          zip.file(picPath, payload.bytes, { compression: 'STORE' });
+          mediaManifestEntries.push(
+            `  <manifest:file-entry manifest:full-path="${picPath}" manifest:media-type="${payload.mime}"/>`
+          );
+          drawXml = `<draw:frame draw:name="CellImg${imgIdx}" svg:width="3.2cm" svg:height="2.2cm" svg:x="0.1cm" svg:y="0.1cm"><draw:image xlink:href="${picPath}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`;
+          imgIdx++;
+        }
+      }
+      if (!cell || (!cell.raw.trim() && !drawXml)) {
         cellsXml.push('<table:table-cell/>');
-      } else if (typeof val === 'number') {
+      } else if (typeof val === 'number' && cell.raw.trim() !== '') {
         const formulaAttr = cell.raw.startsWith('=') ? ` table:formula="of:${escXml(cell.raw)}"` : '';
         cellsXml.push(
-          `<table:table-cell office:value-type="float" office:value="${val}"${formulaAttr}><text:p>${val}</text:p></table:table-cell>`
+          `<table:table-cell office:value-type="float" office:value="${val}"${formulaAttr}><text:p>${val}</text:p>${drawXml}</table:table-cell>`
         );
       } else {
+        const textXml = cell.raw.trim() ? `<text:p>${escXml(String(val))}</text:p>` : '';
         cellsXml.push(
-          `<table:table-cell office:value-type="string"><text:p>${escXml(String(val))}</text:p></table:table-cell>`
+          `<table:table-cell office:value-type="string">${textXml}${drawXml}</table:table-cell>`
         );
       }
     }
     rowsXml.push(`<table:table-row>${cellsXml.join('')}</table:table-row>`);
   }
+
+  zip.file(
+    'META-INF/manifest.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+${mediaManifestEntries.join('\n')}
+</manifest:manifest>`
+  );
 
   zip.file(
     'content.xml',
@@ -553,6 +573,9 @@ export async function exportCalcOds(sheet: CalcSheet) {
   xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
   xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
   xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+  xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+  xmlns:xlink="http://www.w3.org/1999/xlink"
   office:version="1.3">
   <office:body>
     <office:spreadsheet>
@@ -573,14 +596,77 @@ export async function exportCalcOds(sheet: CalcSheet) {
 
 export async function exportCalcXlsx(sheet: CalcSheet) {
   const zip = new JSZip();
+  const { maxRow, maxCol } = getUsedBounds(sheet);
+  const rowsXml: string[] = [];
+  const drawingAnchors: string[] = [];
+  const drawingRels: string[] = [];
+  const usedExts = new Map<string, string>();
+  let imgIdx = 1;
+
+  for (let r = 0; r <= maxRow; r++) {
+    const cXml: string[] = [];
+    for (let c = 0; c <= maxCol; c++) {
+      const cell = sheet.cells[cellKey(r, c)];
+      if (!cell) continue;
+      if (cell.image?.src) {
+        const payload = await fetchImagePayload(cell.image.src);
+        if (payload) {
+          const rId = `rIdImg${imgIdx}`;
+          const fname = `image${imgIdx}.${payload.ext}`;
+          zip.file(`xl/media/${fname}`, payload.bytes, { compression: 'STORE' });
+          usedExts.set(payload.ext, payload.mime);
+          drawingRels.push(
+            `  <Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${fname}"/>`
+          );
+          drawingAnchors.push(
+            `<xdr:twoCellAnchor>
+      <xdr:from><xdr:col>${c}</xdr:col><xdr:colOff>19050</xdr:colOff><xdr:row>${r}</xdr:row><xdr:rowOff>19050</xdr:rowOff></xdr:from>
+      <xdr:to><xdr:col>${c + 1}</xdr:col><xdr:colOff>-19050</xdr:colOff><xdr:row>${r + 1}</xdr:row><xdr:rowOff>-19050</xdr:rowOff></xdr:to>
+      <xdr:pic>
+        <xdr:nvPicPr><xdr:cNvPr id="${imgIdx}" name="${escXml(cell.image.name || fname)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>
+        <xdr:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
+        <xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
+      </xdr:pic>
+      <xdr:clientData/>
+    </xdr:twoCellAnchor>`
+          );
+          imgIdx++;
+        }
+      }
+      if (!cell.raw.trim()) continue;
+      const addr = `${colIndexToLetter(c)}${r + 1}`;
+      const val = evaluateCell(sheet, r, c);
+      if (cell.raw.startsWith('=')) {
+        const vTag = typeof val === 'number' ? `<v>${val}</v>` : '';
+        cXml.push(`<c r="${addr}"><f>${escXml(cell.raw.slice(1))}</f>${vTag}</c>`);
+      } else if (typeof val === 'number') {
+        cXml.push(`<c r="${addr}"><v>${val}</v></c>`);
+      } else {
+        cXml.push(`<c r="${addr}" t="inlineStr"><is><t>${escXml(String(val))}</t></is></c>`);
+      }
+    }
+    if (cXml.length > 0) {
+      const ht = sheet.rowHeights?.[r];
+      const htAttr = ht ? ` ht="${Math.round(ht * 0.75)}" customHeight="1"` : '';
+      rowsXml.push(`<row r="${r + 1}"${htAttr}>${cXml.join('')}</row>`);
+    }
+  }
+
+  const hasDrawings = drawingAnchors.length > 0;
+  const extDefaults = Array.from(usedExts.entries())
+    .map(([ext, mime]) => `  <Default Extension="${ext}" ContentType="${mime}"/>`)
+    .join('\n');
+
   zip.file(
     '[Content_Types].xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+${extDefaults}
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+${hasDrawings ? '  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' : ''}
 </Types>`
   );
   zip.file(
@@ -605,36 +691,38 @@ export async function exportCalcXlsx(sheet: CalcSheet) {
 </workbook>`
   );
 
-  const { maxRow, maxCol } = getUsedBounds(sheet);
-  const rowsXml: string[] = [];
-  for (let r = 0; r <= maxRow; r++) {
-    const cXml: string[] = [];
-    for (let c = 0; c <= maxCol; c++) {
-      const cell = sheet.cells[cellKey(r, c)];
-      if (!cell || !cell.raw.trim()) continue;
-      const addr = `${colIndexToLetter(c)}${r + 1}`;
-      const val = evaluateCell(sheet, r, c);
-      if (cell.raw.startsWith('=')) {
-        const vTag = typeof val === 'number' ? `<v>${val}</v>` : '';
-        cXml.push(`<c r="${addr}"><f>${escXml(cell.raw.slice(1))}</f>${vTag}</c>`);
-      } else if (typeof val === 'number') {
-        cXml.push(`<c r="${addr}"><v>${val}</v></c>`);
-      } else {
-        cXml.push(`<c r="${addr}" t="inlineStr"><is><t>${escXml(String(val))}</t></is></c>`);
-      }
-    }
-    if (cXml.length > 0) {
-      rowsXml.push(`<row r="${r + 1}">${cXml.join('')}</row>`);
-    }
+  if (hasDrawings) {
+    zip.file(
+      'xl/worksheets/_rels/sheet1.xml.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdDraw1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
+</Relationships>`
+    );
+    zip.file(
+      'xl/drawings/_rels/drawing1.xml.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${drawingRels.join('\n')}
+</Relationships>`
+    );
+    zip.file(
+      'xl/drawings/drawing1.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  ${drawingAnchors.join('\n  ')}
+</xdr:wsDr>`
+    );
   }
 
   zip.file(
     'xl/worksheets/sheet1.xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheetData>
     ${rowsXml.join('\n    ')}
   </sheetData>
+  ${hasDrawings ? '<drawing r:id="rIdDraw1"/>' : ''}
 </worksheet>`
   );
 
@@ -643,6 +731,83 @@ export async function exportCalcXlsx(sheet: CalcSheet) {
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   triggerDownload(blob, `${stripExt(sheet.name)}.xlsx`);
+}
+
+export function exportCalcGnumeric(sheet: CalcSheet) {
+  const { maxRow, maxCol } = getUsedBounds(sheet);
+  const cellsXml: string[] = [];
+  for (let r = 0; r <= maxRow; r++) {
+    for (let c = 0; c <= maxCol; c++) {
+      const cell = sheet.cells[cellKey(r, c)];
+      if (!cell || !cell.raw.trim()) continue;
+      const val = evaluateCell(sheet, r, c);
+      if (cell.raw.startsWith('=')) {
+        cellsXml.push(`        <gnm:Cell Row="${r}" Col="${c}">${escXml(cell.raw)}</gnm:Cell>`);
+      } else if (typeof val === 'number') {
+        cellsXml.push(`        <gnm:Cell Row="${r}" Col="${c}" ValueType="40">${val}</gnm:Cell>`);
+      } else {
+        cellsXml.push(`        <gnm:Cell Row="${r}" Col="${c}" ValueType="60">${escXml(String(val))}</gnm:Cell>`);
+      }
+    }
+  }
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<gnm:Workbook xmlns:gnm="http://www.gnumeric.org/v10.dtd">
+  <gnm:Sheets>
+    <gnm:Sheet>
+      <gnm:Name>${escXml(stripExt(sheet.name))}</gnm:Name>
+      <gnm:MaxCol>${maxCol}</gnm:MaxCol>
+      <gnm:MaxRow>${maxRow}</gnm:MaxRow>
+      <gnm:Cells>
+${cellsXml.join('\n')}
+      </gnm:Cells>
+    </gnm:Sheet>
+  </gnm:Sheets>
+</gnm:Workbook>`;
+  triggerDownload(new Blob([xml], { type: 'application/xml' }), `${stripExt(sheet.name)}.gnumeric`);
+}
+
+export async function exportCalcHtml(sheet: CalcSheet) {
+  const { maxRow, maxCol } = getUsedBounds(sheet);
+  const rowsHtml: string[] = [];
+  for (let r = 0; r <= maxRow; r++) {
+    const tds: string[] = [];
+    for (let c = 0; c <= maxCol; c++) {
+      const cell = sheet.cells[cellKey(r, c)];
+      const val = cell?.raw ? evaluateCell(sheet, r, c) : '';
+      const isNum = typeof val === 'number';
+      const align = cell?.align || (isNum ? 'right' : 'left');
+      const style = `text-align:${align};${cell?.bold ? 'font-weight:700;' : ''}${cell?.italic ? 'font-style:italic;' : ''}`;
+      let imgTag = '';
+      if (cell?.image?.src) {
+        const payload = await fetchImagePayload(cell.image.src);
+        if (payload) {
+          imgTag = `<div><img src="${payload.dataUrl}" alt="${escXml(cell.image.name)}" style="max-width:120px;max-height:80px;display:block;margin:2px auto;border-radius:3px;" /></div>`;
+        }
+      }
+      const tag = r === 0 ? 'th' : 'td';
+      tds.push(`<${tag} style="${style}">${imgTag}${escXml(String(val))}</${tag}>`);
+    }
+    rowsHtml.push(`<tr>${tds.join('')}</tr>`);
+  }
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escXml(sheet.name)}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 960px; margin: 36px auto; padding: 0 24px; color: #0f172a; }
+  h1 { font-size: 1.25rem; margin-bottom: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  th, td { border: 1px solid #cbd5e1; padding: 8px 10px; vertical-align: middle; }
+  th { background: #f1f5f9; font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>${escXml(sheet.name)}</h1>
+<table>${rowsHtml.join('\n')}</table>
+</body>
+</html>`;
+  triggerDownload(new Blob([html], { type: 'text/html' }), `${stripExt(sheet.name)}.html`);
 }
 
 export function exportCalcDelimited(sheet: CalcSheet, delimiter: ',' | '\t') {
@@ -800,6 +965,48 @@ export async function exportDeckPptx(doc: DeckDocument) {
   triggerDownload(blob, `${stripExt(doc.title)}.pptx`);
 }
 
+export async function exportDeckHtml(doc: DeckDocument) {
+  const slidesHtml: string[] = [];
+  for (let i = 0; i < doc.slides.length; i++) {
+    const s = doc.slides[i];
+    let imgHtml = '';
+    if (s.imageSrc) {
+      const payload = await fetchImagePayload(s.imageSrc);
+      if (payload) {
+        imgHtml = `<img src="${payload.dataUrl}" alt="${escXml(s.imageCaption || s.title)}" style="max-width:100%;max-height:240px;object-fit:cover;border:1px solid #cbd5e1;" />`;
+      }
+    }
+    const bulletsHtml = s.bullets.length
+      ? `<ul>${s.bullets.map((b) => `<li>${escXml(b)}</li>`).join('')}</ul>`
+      : '';
+    slidesHtml.push(
+      `<section class="slide">
+        <div class="meta">Slide ${i + 1} of ${doc.slides.length}</div>
+        <h2>${escXml(s.title)}</h2>
+        ${s.subtitle ? `<p class="sub">${escXml(s.subtitle)}</p>` : ''}
+        <div class="body">${bulletsHtml}${imgHtml}</div>
+      </section>`
+    );
+  }
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escXml(doc.title)}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #f1f5f9; padding: 32px; color: #0f172a; }
+  .slide { background: #fff; max-width: 820px; margin: 0 auto 28px; padding: 36px 44px; border: 1px solid #cbd5e1; page-break-after: always; }
+  .meta { font-size: 0.75rem; color: #64748b; margin-bottom: 10px; }
+  h2 { margin: 0 0 8px; font-size: 1.75rem; }
+  .sub { margin: 0 0 18px; color: #475569; }
+  ul { line-height: 1.7; padding-left: 20px; }
+</style>
+</head>
+<body>${slidesHtml.join('\n')}</body>
+</html>`;
+  triggerDownload(new Blob([html], { type: 'text/html' }), `${stripExt(doc.title)}.html`);
+}
+
 /* ============================================================================
  * 4. FEATHERDRAW EXPORTERS (.svg, .odg)
  * ============================================================================ */
@@ -807,6 +1014,9 @@ export async function exportDeckPptx(doc: DeckDocument) {
 export function buildDrawSvgString(doc: DrawDocument): string {
   const elements = doc.shapes
     .map((s) => {
+      if (s.kind === 'image' && s.imageSrc) {
+        return `<g><rect x="${s.x}" y="${s.y}" width="${s.width}" height="${s.height}" fill="#f8fafc" stroke="${s.stroke}" stroke-width="1" /><image href="${escXml(s.imageSrc)}" x="${s.x}" y="${s.y}" width="${s.width}" height="${s.height}" preserveAspectRatio="xMidYMid meet" /></g>`;
+      }
       if (s.kind === 'arrow') {
         return `<g><line x1="${s.x}" y1="${s.y}" x2="${s.x + s.width}" y2="${s.y}" stroke="${s.stroke}" stroke-width="2" marker-end="url(#arrow)" /></g>`;
       }

@@ -194,7 +194,7 @@ echo [1/4] Compiling ants & cookie crumb icon resource (app.res)...
 
 echo [2/4] Compiling crummyoffice.exe (PE32 Subsystem 4.00 - Win95 to Win11)...
 %CC% -std=c99 -Os -Wall -D_WIN32_WINNT=0x0400 -DWINVER=0x0400 -DWIN32_LEAN_AND_MEAN ^
-  src\\main.c src\\piece_table.c src\\image_cache.c src\\odf_stream.c app.res ^
+  src\\main.c src\\piece_table.c src\\image_cache.c src\\odf_stream.c src\\native_tally.c src\\native_previews.c app.res ^
   -o crummyoffice.exe -mwindows -Wl,--subsystem,windows:4.00 -Wl,--gc-sections -s ^
   -luser32 -lgdi32 -lcomdlg32 -lshell32 || goto :fail
 
@@ -216,7 +216,7 @@ rc /i . /d APP_ONLY /fo app.res installer\\crummyoffice.rc || goto :fail
 
 echo [2/4] Compiling crummyoffice.exe with MSVC...
 cl /nologo /O1 /Os /MT /D_WIN32_WINNT=0x0400 /DWINVER=0x0400 ^
-  src\\main.c src\\piece_table.c src\\image_cache.c src\\odf_stream.c app.res ^
+  src\\main.c src\\piece_table.c src\\image_cache.c src\\odf_stream.c src\\native_tally.c src\\native_previews.c app.res ^
   user32.lib gdi32.lib comdlg32.lib shell32.lib /link /SUBSYSTEM:WINDOWS /OUT:crummyoffice.exe || goto :fail
 
 echo [3/4] Embedding crummyoffice.exe + LICENSE + THIRD_PARTY_LICENSES.txt + icon into setup.res...
@@ -281,7 +281,7 @@ echo "[1/4] Compiling app icon & version resources..."
 "$WINDRES" installer/crummyoffice.rc -DAPP_ONLY -O coff -o app.res
 
 echo "[2/4] Cross-compiling crummyoffice.exe (PE32 Win95-11)..."
-"$CC" $CFLAGS src/main.c src/piece_table.c src/image_cache.c src/odf_stream.c app.res \\
+"$CC" $CFLAGS src/main.c src/piece_table.c src/image_cache.c src/odf_stream.c src/native_tally.c src/native_previews.c app.res \\
   -o crummyoffice.exe $LDFLAGS -luser32 -lgdi32 -lcomdlg32 -lshell32
 
 echo "[3/4] Embedding crummyoffice.exe + LICENSE + icon into setup.res..."
@@ -316,7 +316,7 @@ CFLAGS  := -std=c99 -Os -Wall -Wextra -fno-exceptions -ffunction-sections -fdata
 LDFLAGS := -mwindows -Wl,--subsystem,windows:4.00 -Wl,--gc-sections -s
 LIBS    := -luser32 -lgdi32 -lcomdlg32 -lshell32
 
-SRCS    := src/main.c src/piece_table.c src/image_cache.c src/odf_stream.c
+SRCS    := src/main.c src/piece_table.c src/image_cache.c src/odf_stream.c src/native_tally.c src/native_previews.c
 OBJS    := $(SRCS:.c=.o)
 TARGET  := crummyoffice.exe
 SETUP   := CrummyOffice-Setup.exe
@@ -725,6 +725,1755 @@ size_t odf_stream_extract_text(const char *xml_chunk, size_t len, PieceTable *pt
 `,
   },
   {
+    path: 'src/native_views.h',
+    title: 'src/native_views.h',
+    language: 'c',
+    summary: 'Shared declarations for native Win32 embedded images, Tally spreadsheet grid/formulas, and live Saved-Document previews across all 7 apps',
+    content: `/*
+ * CrummyOffice Native Win32 Views, Image Loader & Tally Grid Header
+ * Copyright (C) 2026 Andrew D. Harris <andrew2325@gmail.com> using Gemini. All Glory to God in the Highest.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#ifndef CRUMMY_NATIVE_VIEWS_H
+#define CRUMMY_NATIVE_VIEWS_H
+
+#include <windows.h>
+#include <stddef.h>
+
+#define MAX_EMBED_IMGS   32
+#define TALLY_ROWS       32
+#define TALLY_COLS       10
+#define MAX_SKETCH_SHAPES 96
+
+typedef struct {
+    char          raw[96];
+    unsigned char bold;
+    unsigned char fmt;      /* 0 = general, 1 = currency ($), 2 = percent (%) */
+    short         img_slot; /* -1 = none, 0..MAX_EMBED_IMGS-1 = embedded image */
+} TallyCell;
+
+typedef struct {
+    TallyCell cells[TALLY_ROWS][TALLY_COLS];
+    int       sel_row;
+    int       sel_col;
+    int       scroll_row;
+    int       inited;
+} TallySheet;
+
+typedef struct {
+    int   kind;     /* 0 = rect, 1 = ellipse, 2 = diamond, 3 = image */
+    int   x, y, w, h;
+    char  label[48];
+    short img_slot; /* used when kind == 3 */
+} NativeSketchShape;
+
+/* Dynamic image loader (BMP via LoadImageA + PNG/JPG/GIF/TIF via runtime gdiplus.dll) */
+int         crummy_img_load(const char *path);
+const char *crummy_img_path(int slot);
+void        crummy_img_draw_fit(HDC hdc, int slot, RECT dest);
+void        crummy_img_shutdown(void);
+
+/* Tally interactive spreadsheet grid, formula engine, cell images & saved preview */
+void tally_init_sample(TallySheet *ts);
+void tally_clear_all(TallySheet *ts);
+void tally_eval_cell(const TallySheet *ts, int r, int c, char *out, size_t cap, int depth);
+void tally_paint(HDC hdc, RECT rc, const TallySheet *ts, int preview_mode,
+                 HFONT font, HFONT font_bold, HFONT font_small);
+int  tally_hit_test(const TallySheet *ts, int x, int y, int *out_r, int *out_c);
+int  tally_to_csv(const TallySheet *ts, char *out, size_t cap);
+void tally_from_csv(TallySheet *ts, const char *csv);
+int  tally_to_html(const TallySheet *ts, char *out, size_t cap);
+
+/* Live Saved-Document Preview renderers & exporters for Folio, Lantern, Sketch, Ledger, Sigma, Loom */
+void folio_paint_preview(HDC hdc, RECT rc, const char *text,
+                         HFONT font, HFONT font_bold, HFONT font_title, HFONT font_small);
+int  folio_to_html(const char *text, char *out, size_t cap);
+
+void lantern_paint_slide(HDC hdc, RECT rc, const char *src, int *slide_idx, int preview_mode,
+                         HFONT font, HFONT font_bold, HFONT font_slide, HFONT font_small);
+int  lantern_to_html(const char *src, char *out, size_t cap);
+
+void sketch_paint(HDC hdc, RECT rc, const NativeSketchShape *shapes, int count, int sel_idx,
+                  int preview_mode, HFONT font_bold, HFONT font_small);
+int  sketch_to_svg(const NativeSketchShape *shapes, int count, char *out, size_t cap);
+
+void ledger_paint_preview(HDC hdc, RECT rc, const char *csv, int show_sql,
+                          HFONT font, HFONT font_bold, HFONT font_small);
+int  ledger_to_sql(const char *csv, char *out, size_t cap);
+
+void sigma_paint_preview(HDC hdc, RECT rc, const char *formula, int preview_mode,
+                         HFONT font, HFONT font_bold, HFONT font_math, HFONT font_small);
+
+void loom_paint_preview(HDC hdc, RECT rc, const char *html, int preview_mode,
+                        HFONT font, HFONT font_bold, HFONT font_title, HFONT font_small);
+
+#endif /* CRUMMY_NATIVE_VIEWS_H */
+`,
+  },
+  {
+    path: 'src/native_tally.c',
+    title: 'src/native_tally.c',
+    language: 'c',
+    summary: 'Dynamic GDI+/BMP image loader plus native Win32 Tally spreadsheet grid, formula engine, in-cell image rendering, CSV/HTML export, and Saved Preview',
+    content: `/*
+ * CrummyOffice Native Image Loader & Tally Interactive Spreadsheet Engine
+ * Modeled after Andrew D. Harris's Tally spreadsheet architecture
+ * Copyright (C) 2026 Andrew D. Harris <andrew2325@gmail.com> using Gemini. All Glory to God in the Highest.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#define _CRT_SECURE_NO_WARNINGS
+#define _WIN32_WINNT 0x0400
+#define WINVER       0x0400
+#include "native_views.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+/* ==================== Dynamic GDI+ & BMP Image Loader ==================== */
+typedef struct {
+    char    path[MAX_PATH];
+    HBITMAP hbmp;
+    int     w;
+    int     h;
+    int     used;
+} EmbedImgSlot;
+
+static EmbedImgSlot g_embed_imgs[MAX_EMBED_IMGS];
+
+/* Dynamic GDI+ C ABI bindings (zero link-time dependency, WinXP-11, graceful BMP fallback on Win95) */
+typedef struct {
+    UINT32 GdiplusVersion;
+    void  *DebugEventCallback;
+    BOOL   SuppressBackgroundThread;
+    BOOL   SuppressExternalCodecs;
+} GdipStartupInputC;
+
+typedef int (WINAPI *FnGdiplusStartup)(ULONG_PTR *, const GdipStartupInputC *, void *);
+typedef void (WINAPI *FnGdiplusShutdown)(ULONG_PTR);
+typedef int (WINAPI *FnGdipCreateBitmapFromFile)(const WCHAR *, void **);
+typedef int (WINAPI *FnGdipCreateHBITMAPFromBitmap)(void *, HBITMAP *, DWORD);
+typedef int (WINAPI *FnGdipDisposeImage)(void *);
+
+static HMODULE                      g_gdip_dll = NULL;
+static ULONG_PTR                    g_gdip_token = 0;
+static int                          g_gdip_tried = 0;
+static FnGdiplusShutdown            g_fn_gdip_shutdown = NULL;
+static FnGdipCreateBitmapFromFile   g_fn_gdip_from_file = NULL;
+static FnGdipCreateHBITMAPFromBitmap g_fn_gdip_to_hbmp = NULL;
+static FnGdipDisposeImage           g_fn_gdip_dispose = NULL;
+
+static void ensure_gdiplus_loaded(void) {
+    if (g_gdip_tried) return;
+    g_gdip_tried = 1;
+    g_gdip_dll = LoadLibraryA("gdiplus.dll");
+    if (!g_gdip_dll) return;
+
+    FnGdiplusStartup fn_start = (FnGdiplusStartup)GetProcAddress(g_gdip_dll, "GdiplusStartup");
+    g_fn_gdip_shutdown = (FnGdiplusShutdown)GetProcAddress(g_gdip_dll, "GdiplusShutdown");
+    g_fn_gdip_from_file = (FnGdipCreateBitmapFromFile)GetProcAddress(g_gdip_dll, "GdipCreateBitmapFromFile");
+    g_fn_gdip_to_hbmp = (FnGdipCreateHBITMAPFromBitmap)GetProcAddress(g_gdip_dll, "GdipCreateHBITMAPFromBitmap");
+    g_fn_gdip_dispose = (FnGdipDisposeImage)GetProcAddress(g_gdip_dll, "GdipDisposeImage");
+
+    if (!fn_start || !g_fn_gdip_from_file || !g_fn_gdip_to_hbmp || !g_fn_gdip_dispose) {
+        FreeLibrary(g_gdip_dll);
+        g_gdip_dll = NULL;
+        return;
+    }
+
+    GdipStartupInputC in;
+    memset(&in, 0, sizeof(in));
+    in.GdiplusVersion = 1;
+    if (fn_start(&g_gdip_token, &in, NULL) != 0) {
+        FreeLibrary(g_gdip_dll);
+        g_gdip_dll = NULL;
+        g_gdip_token = 0;
+    }
+}
+
+static HBITMAP load_hbitmap_any(const char *path) {
+    if (!path || !path[0]) return NULL;
+    HBITMAP hb = (HBITMAP)LoadImageA(NULL, path, IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE | LR_CREATEDIBSECTION);
+    if (hb) return hb;
+
+    ensure_gdiplus_loaded();
+    if (!g_gdip_dll || !g_fn_gdip_from_file || !g_fn_gdip_to_hbmp) return NULL;
+
+    WCHAR wpath[MAX_PATH];
+    int n = MultiByteToWideChar(CP_ACP, 0, path, -1, wpath, MAX_PATH);
+    if (n <= 0) return NULL;
+
+    void *gp_bmp = NULL;
+    if (g_fn_gdip_from_file(wpath, &gp_bmp) != 0 || !gp_bmp) return NULL;
+
+    HBITMAP out_hb = NULL;
+    g_fn_gdip_to_hbmp(gp_bmp, &out_hb, 0xFFFFFFFFu);
+    g_fn_gdip_dispose(gp_bmp);
+    return out_hb;
+}
+
+int crummy_img_load(const char *path) {
+    if (!path || !path[0]) return -1;
+    for (int i = 0; i < MAX_EMBED_IMGS; i++) {
+        if (g_embed_imgs[i].used && lstrcmpiA(g_embed_imgs[i].path, path) == 0) {
+            return i;
+        }
+    }
+    int slot = -1;
+    for (int i = 0; i < MAX_EMBED_IMGS; i++) {
+        if (!g_embed_imgs[i].used) { slot = i; break; }
+    }
+    if (slot < 0) {
+        slot = MAX_EMBED_IMGS - 1;
+        if (g_embed_imgs[slot].hbmp) DeleteObject(g_embed_imgs[slot].hbmp);
+        memset(&g_embed_imgs[slot], 0, sizeof(EmbedImgSlot));
+    }
+
+    HBITMAP hb = load_hbitmap_any(path);
+    if (!hb) return -1;
+
+    BITMAP bm;
+    memset(&bm, 0, sizeof(bm));
+    GetObjectA(hb, sizeof(bm), &bm);
+    if (bm.bmWidth <= 0 || bm.bmHeight <= 0) {
+        DeleteObject(hb);
+        return -1;
+    }
+
+    lstrcpynA(g_embed_imgs[slot].path, path, MAX_PATH);
+    g_embed_imgs[slot].hbmp = hb;
+    g_embed_imgs[slot].w = bm.bmWidth;
+    g_embed_imgs[slot].h = bm.bmHeight;
+    g_embed_imgs[slot].used = 1;
+    return slot;
+}
+
+const char *crummy_img_path(int slot) {
+    if (slot < 0 || slot >= MAX_EMBED_IMGS || !g_embed_imgs[slot].used) return NULL;
+    return g_embed_imgs[slot].path;
+}
+
+void crummy_img_draw_fit(HDC hdc, int slot, RECT dest) {
+    if (slot < 0 || slot >= MAX_EMBED_IMGS || !g_embed_imgs[slot].used || !g_embed_imgs[slot].hbmp) return;
+    int dw = dest.right - dest.left;
+    int dh = dest.bottom - dest.top;
+    if (dw <= 2 || dh <= 2) return;
+
+    int sw = g_embed_imgs[slot].w;
+    int sh = g_embed_imgs[slot].h;
+    int tw = dw, th = dh;
+    if (sw * dh > sh * dw) {
+        th = (sh * dw) / sw;
+    } else {
+        tw = (sw * dh) / sh;
+    }
+    if (tw < 2) tw = 2;
+    if (th < 2) th = 2;
+    int ox = dest.left + (dw - tw) / 2;
+    int oy = dest.top + (dh - th) / 2;
+
+    HDC src_dc = CreateCompatibleDC(hdc);
+    HBITMAP old_b = (HBITMAP)SelectObject(src_dc, g_embed_imgs[slot].hbmp);
+    SetStretchBltMode(hdc, HALFTONE);
+    StretchBlt(hdc, ox, oy, tw, th, src_dc, 0, 0, sw, sh, SRCCOPY);
+    SelectObject(src_dc, old_b);
+    DeleteDC(src_dc);
+}
+
+void crummy_img_shutdown(void) {
+    for (int i = 0; i < MAX_EMBED_IMGS; i++) {
+        if (g_embed_imgs[i].hbmp) DeleteObject(g_embed_imgs[i].hbmp);
+        g_embed_imgs[i].hbmp = NULL;
+        g_embed_imgs[i].used = 0;
+    }
+    if (g_gdip_dll) {
+        if (g_gdip_token && g_fn_gdip_shutdown) g_fn_gdip_shutdown(g_gdip_token);
+        FreeLibrary(g_gdip_dll);
+        g_gdip_dll = NULL;
+        g_gdip_token = 0;
+    }
+}
+
+/* ==================== Tally Spreadsheet Engine ==================== */
+static void tally_set_cell(TallySheet *ts, int r, int c, const char *val, int bold, int fmt) {
+    if (r < 0 || r >= TALLY_ROWS || c < 0 || c >= TALLY_COLS) return;
+    lstrcpynA(ts->cells[r][c].raw, val ? val : "", (int)sizeof(ts->cells[r][c].raw));
+    ts->cells[r][c].bold = (unsigned char)bold;
+    ts->cells[r][c].fmt = (unsigned char)fmt;
+}
+
+void tally_clear_all(TallySheet *ts) {
+    memset(ts, 0, sizeof(*ts));
+    for (int r = 0; r < TALLY_ROWS; r++) {
+        for (int c = 0; c < TALLY_COLS; c++) {
+            ts->cells[r][c].img_slot = -1;
+        }
+    }
+    ts->sel_row = 0;
+    ts->sel_col = 0;
+    ts->scroll_row = 0;
+    ts->inited = 1;
+}
+
+void tally_init_sample(TallySheet *ts) {
+    tally_clear_all(ts);
+    tally_set_cell(ts, 0, 0, "Item", 1, 0);
+    tally_set_cell(ts, 0, 1, "Category", 1, 0);
+    tally_set_cell(ts, 0, 2, "Qty", 1, 0);
+    tally_set_cell(ts, 0, 3, "Unit Price", 1, 0);
+    tally_set_cell(ts, 0, 4, "Line Total", 1, 0);
+    tally_set_cell(ts, 0, 5, "Photo / Image", 1, 0);
+
+    tally_set_cell(ts, 1, 0, "Notebook", 0, 0);
+    tally_set_cell(ts, 1, 1, "Supplies", 0, 0);
+    tally_set_cell(ts, 1, 2, "4", 0, 0);
+    tally_set_cell(ts, 1, 3, "3.50", 0, 1);
+    tally_set_cell(ts, 1, 4, "=C2*D2", 0, 1);
+
+    tally_set_cell(ts, 2, 0, "Floppy Disks", 0, 0);
+    tally_set_cell(ts, 2, 1, "Media", 0, 0);
+    tally_set_cell(ts, 2, 2, "10", 0, 0);
+    tally_set_cell(ts, 2, 3, "1.25", 0, 1);
+    tally_set_cell(ts, 2, 4, "=C3*D3", 0, 1);
+
+    tally_set_cell(ts, 3, 0, "Printer Paper", 0, 0);
+    tally_set_cell(ts, 3, 1, "Supplies", 0, 0);
+    tally_set_cell(ts, 3, 2, "2", 0, 0);
+    tally_set_cell(ts, 3, 3, "8.99", 0, 1);
+    tally_set_cell(ts, 3, 4, "=C4*D4", 0, 1);
+
+    tally_set_cell(ts, 4, 0, "Cookie Crumbs", 0, 0);
+    tally_set_cell(ts, 4, 1, "Snacks", 0, 0);
+    tally_set_cell(ts, 4, 2, "6", 0, 0);
+    tally_set_cell(ts, 4, 3, "2.00", 0, 1);
+    tally_set_cell(ts, 4, 4, "=C5*D5", 0, 1);
+
+    tally_set_cell(ts, 6, 0, "Grand Total", 1, 0);
+    tally_set_cell(ts, 6, 4, "=SUM(E2:E5)", 1, 1);
+    tally_set_cell(ts, 7, 0, "Average Line", 1, 0);
+    tally_set_cell(ts, 7, 4, "=AVG(E2:E5)", 0, 1);
+    tally_set_cell(ts, 8, 0, "Tax Rate", 0, 0);
+    tally_set_cell(ts, 8, 4, "0.08", 0, 2);
+    tally_set_cell(ts, 9, 0, "Total w/ Tax", 1, 0);
+    tally_set_cell(ts, 9, 4, "=E7+E7*E9", 1, 1);
+
+    ts->sel_row = 1;
+    ts->sel_col = 5; /* Start on Photo column so Insert Image is 1 click away! */
+}
+
+static int parse_cell_ref(const char *s, int *out_r, int *out_c, const char **after) {
+    while (*s == ' ') s++;
+    if (!isalpha((unsigned char)*s)) return 0;
+    int col = toupper((unsigned char)*s) - 'A';
+    s++;
+    if (!isdigit((unsigned char)*s)) return 0;
+    int row = 0;
+    while (isdigit((unsigned char)*s)) {
+        row = row * 10 + (*s - '0');
+        s++;
+    }
+    row -= 1;
+    if (col < 0 || col >= TALLY_COLS || row < 0 || row >= TALLY_ROWS) return 0;
+    *out_r = row;
+    *out_c = col;
+    if (after) *after = s;
+    return 1;
+}
+
+static double tally_cell_num(const TallySheet *ts, int r, int c, int depth, int *ok) {
+    if (ok) *ok = 0;
+    if (depth > 8 || r < 0 || r >= TALLY_ROWS || c < 0 || c >= TALLY_COLS) return 0.0;
+    char buf[96];
+    tally_eval_cell(ts, r, c, buf, sizeof(buf), depth + 1);
+    const char *p = buf;
+    while (*p == ' ' || *p == '$') p++;
+    if (!*p) return 0.0;
+    char *endp = NULL;
+    double v = strtod(p, &endp);
+    if (endp == p) return 0.0;
+    if (*endp == '%') v *= 0.01;
+    if (ok) *ok = 1;
+    return v;
+}
+
+static int starts_ci(const char *s, const char *prefix) {
+    while (*prefix) {
+        if (toupper((unsigned char)*s) != toupper((unsigned char)*prefix)) return 0;
+        s++;
+        prefix++;
+    }
+    return 1;
+}
+
+static double eval_simple_expr(const TallySheet *ts, const char *expr, int depth, int *ok) {
+    /* Parse sequence of terms separated by + or -, each term has * or / factors */
+    const char *p = expr;
+    double total = 0.0;
+    int sign = 1;
+    int any = 0;
+
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        if (*p == '+') { sign = 1; p++; continue; }
+        if (*p == '-') { sign = -1; p++; continue; }
+
+        double term = 1.0;
+        int term_started = 0;
+        char op = '*';
+        while (*p) {
+            while (*p == ' ') p++;
+            int r = 0, c = 0;
+            double val = 0.0;
+            const char *next = p;
+            if (parse_cell_ref(p, &r, &c, &next)) {
+                int cell_ok = 0;
+                val = tally_cell_num(ts, r, c, depth + 1, &cell_ok);
+                p = next;
+            } else {
+                char *endp = NULL;
+                val = strtod(p, &endp);
+                if (endp == p) { if (ok) *ok = 0; return 0.0; }
+                p = endp;
+            }
+            if (!term_started) { term = val; term_started = 1; }
+            else if (op == '*') term *= val;
+            else if (op == '/') term = (val != 0.0) ? (term / val) : 0.0;
+
+            while (*p == ' ') p++;
+            if (*p == '*' || *p == '/') { op = *p++; }
+            else break;
+        }
+        if (term_started) {
+            total += sign * term;
+            any = 1;
+            sign = 1;
+        }
+        while (*p == ' ') p++;
+        if (*p == '+') { sign = 1; p++; }
+        else if (*p == '-') { sign = -1; p++; }
+        else break;
+    }
+    if (ok) *ok = any;
+    return total;
+}
+
+static void format_tally_number(double v, unsigned char fmt, char *out, size_t cap) {
+    if (fmt == 1) {
+        _snprintf(out, cap, "$%.2f", v);
+    } else if (fmt == 2) {
+        _snprintf(out, cap, "%.1f%%", v * 100.0);
+    } else {
+        double rounded = (double)(long long)(v >= 0 ? v + 0.5 : v - 0.5);
+        if (v - rounded < 0.00001 && v - rounded > -0.00001) {
+            _snprintf(out, cap, "%.0f", v);
+        } else {
+            _snprintf(out, cap, "%.2f", v);
+        }
+    }
+    out[cap - 1] = '\\0';
+}
+
+void tally_eval_cell(const TallySheet *ts, int r, int c, char *out, size_t cap, int depth) {
+    if (!out || cap == 0) return;
+    out[0] = '\\0';
+    if (!ts || r < 0 || r >= TALLY_ROWS || c < 0 || c >= TALLY_COLS) return;
+    const TallyCell *cell = &ts->cells[r][c];
+    const char *raw = cell->raw;
+    if (!raw[0]) return;
+
+    if (raw[0] != '=') {
+        char *endp = NULL;
+        double v = strtod(raw, &endp);
+        if (endp && endp != raw && *endp == '\\0' && cell->fmt != 0) {
+            format_tally_number(v, cell->fmt, out, cap);
+            return;
+        }
+        lstrcpynA(out, raw, (int)cap);
+        return;
+    }
+    if (depth > 8) { lstrcpynA(out, "#CYCLE", (int)cap); return; }
+
+    const char *expr = raw + 1;
+    while (*expr == ' ') expr++;
+
+    int fn_kind = 0; /* 1=SUM, 2=AVG, 3=MIN, 4=MAX, 5=COUNT */
+    const char *arg = NULL;
+    if (starts_ci(expr, "SUM("))          { fn_kind = 1; arg = expr + 4; }
+    else if (starts_ci(expr, "AVERAGE(")) { fn_kind = 2; arg = expr + 8; }
+    else if (starts_ci(expr, "AVG("))     { fn_kind = 2; arg = expr + 4; }
+    else if (starts_ci(expr, "MIN("))     { fn_kind = 3; arg = expr + 4; }
+    else if (starts_ci(expr, "MAX("))     { fn_kind = 4; arg = expr + 4; }
+    else if (starts_ci(expr, "COUNT("))   { fn_kind = 5; arg = expr + 6; }
+
+    if (fn_kind > 0 && arg) {
+        int r1 = 0, c1 = 0, r2 = 0, c2 = 0;
+        const char *after = NULL;
+        if (!parse_cell_ref(arg, &r1, &c1, &after)) { lstrcpynA(out, "#REF!", (int)cap); return; }
+        while (*after == ' ') after++;
+        if (*after == ':') {
+            after++;
+            if (!parse_cell_ref(after, &r2, &c2, NULL)) { lstrcpynA(out, "#REF!", (int)cap); return; }
+        } else {
+            r2 = r1; c2 = c1;
+        }
+        if (r1 > r2) { int t = r1; r1 = r2; r2 = t; }
+        if (c1 > c2) { int t = c1; c1 = c2; c2 = t; }
+
+        double sum = 0.0, mn = 0.0, mx = 0.0;
+        int cnt = 0;
+        for (int rr = r1; rr <= r2; rr++) {
+            for (int cc = c1; cc <= c2; cc++) {
+                int ok = 0;
+                double v = tally_cell_num(ts, rr, cc, depth + 1, &ok);
+                if (ok) {
+                    sum += v;
+                    if (cnt == 0 || v < mn) mn = v;
+                    if (cnt == 0 || v > mx) mx = v;
+                    cnt++;
+                }
+            }
+        }
+        double res = 0.0;
+        if (fn_kind == 1) res = sum;
+        else if (fn_kind == 2) res = cnt > 0 ? (sum / cnt) : 0.0;
+        else if (fn_kind == 3) res = cnt > 0 ? mn : 0.0;
+        else if (fn_kind == 4) res = cnt > 0 ? mx : 0.0;
+        else if (fn_kind == 5) res = (double)cnt;
+        format_tally_number(res, fn_kind == 5 ? 0 : cell->fmt, out, cap);
+        return;
+    }
+
+    int ok = 0;
+    double val = eval_simple_expr(ts, expr, depth + 1, &ok);
+    if (!ok) {
+        lstrcpynA(out, "#ERR", (int)cap);
+    } else {
+        format_tally_number(val, cell->fmt, out, cap);
+    }
+}
+
+static int tally_row_height(const TallySheet *ts, int r) {
+    for (int c = 0; c < TALLY_COLS; c++) {
+        if (ts->cells[r][c].img_slot >= 0) return 68;
+    }
+    return 24;
+}
+
+static int tally_col_width(int c) {
+    if (c == 0) return 132;
+    if (c == 5) return 118;
+    return 94;
+}
+
+int tally_hit_test(const TallySheet *ts, int x, int y, int *out_r, int *out_c) {
+    int hdr_w = 40;
+    int hdr_h = 24;
+    if (x < hdr_w || y < hdr_h) return 0;
+
+    int cx = hdr_w;
+    int found_c = -1;
+    for (int c = 0; c < TALLY_COLS; c++) {
+        int cw = tally_col_width(c);
+        if (x >= cx && x < cx + cw) { found_c = c; break; }
+        cx += cw;
+    }
+    if (found_c < 0) return 0;
+
+    int cy = hdr_h;
+    int found_r = -1;
+    for (int r = ts->scroll_row; r < TALLY_ROWS; r++) {
+        int rh = tally_row_height(ts, r);
+        if (y >= cy && y < cy + rh) { found_r = r; break; }
+        cy += rh;
+    }
+    if (found_r < 0) return 0;
+    *out_r = found_r;
+    *out_c = found_c;
+    return 1;
+}
+
+static int is_numeric_display(const char *s) {
+    if (!s || !s[0]) return 0;
+    const char *p = s;
+    if (*p == '$' || *p == '-') p++;
+    return isdigit((unsigned char)*p) ? 1 : 0;
+}
+
+void tally_paint(HDC hdc, RECT rc, const TallySheet *ts, int preview_mode,
+                 HFONT font, HFONT font_bold, HFONT font_small) {
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HBITMAP old_b = (HBITMAP)SelectObject(mem, bmp);
+
+    SetBkMode(mem, TRANSPARENT);
+
+    if (preview_mode) {
+        /* Saved Document Preview: Clean white paper sheet with evaluated formulas & embedded images */
+        HBRUSH slate = CreateSolidBrush(RGB(226, 232, 240));
+        FillRect(mem, &rc, slate);
+        DeleteObject(slate);
+
+        int pw = w - 48;
+        if (pw > 760) pw = 760;
+        if (pw < 260) pw = w - 16;
+        int px = (w - pw) / 2;
+        int py = 16;
+        int ph = h - 32;
+        if (ph < 160) ph = h - 16;
+
+        RECT shadow = { px + 4, py + 4, px + pw + 4, py + ph + 4 };
+        HBRUSH sh_br = CreateSolidBrush(RGB(148, 163, 184));
+        FillRect(mem, &shadow, sh_br);
+        DeleteObject(sh_br);
+
+        RECT paper = { px, py, px + pw, py + ph };
+        HBRUSH wh = CreateSolidBrush(RGB(255, 255, 255));
+        FillRect(mem, &paper, wh);
+        DeleteObject(wh);
+
+        HPEN border_p = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+        HPEN old_p = (HPEN)SelectObject(mem, border_p);
+        SelectObject(mem, GetStockObject(NULL_BRUSH));
+        Rectangle(mem, paper.left, paper.top, paper.right, paper.bottom);
+
+        RECT title_rc = { paper.left + 24, paper.top + 16, paper.right - 24, paper.top + 38 };
+        SelectObject(mem, font_bold);
+        SetTextColor(mem, RGB(15, 23, 42));
+        DrawTextA(mem, "Tally Saved Spreadsheet Preview (Evaluated Formulas & Embedded Images)", -1,
+                  &title_rc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+        /* Determine used bounds */
+        int max_r = 0, max_c = 0;
+        for (int r = 0; r < TALLY_ROWS; r++) {
+            for (int c = 0; c < TALLY_COLS; c++) {
+                if (ts->cells[r][c].raw[0] || ts->cells[r][c].img_slot >= 0) {
+                    if (r > max_r) max_r = r;
+                    if (c > max_c) max_c = c;
+                }
+            }
+        }
+        int cols = max_c + 1;
+        if (cols < 1) cols = 1;
+        int tbl_x = paper.left + 24;
+        int tbl_w = pw - 48;
+        int cw = tbl_w / cols;
+        int cy = paper.top + 48;
+
+        for (int r = 0; r <= max_r && cy < paper.bottom - 34; r++) {
+            int rh = tally_row_height(ts, r);
+            if (r == 0) {
+                RECT hdr_bg = { tbl_x, cy, tbl_x + cw * cols, cy + rh };
+                HBRUSH hb = CreateSolidBrush(RGB(241, 245, 249));
+                FillRect(mem, &hdr_bg, hb);
+                DeleteObject(hb);
+            }
+            for (int c = 0; c < cols; c++) {
+                RECT cr = { tbl_x + c * cw, cy, tbl_x + (c + 1) * cw, cy + rh };
+                Rectangle(mem, cr.left, cr.top, cr.right, cr.bottom);
+                if (ts->cells[r][c].img_slot >= 0) {
+                    RECT ir = { cr.left + 4, cr.top + 4, cr.right - 4, cr.bottom - 4 };
+                    crummy_img_draw_fit(mem, ts->cells[r][c].img_slot, ir);
+                } else {
+                    char val[96];
+                    tally_eval_cell(ts, r, c, val, sizeof(val), 0);
+                    RECT tr = { cr.left + 6, cr.top + 2, cr.right - 6, cr.bottom - 2 };
+                    SelectObject(mem, (ts->cells[r][c].bold || r == 0) ? font_bold : font);
+                    SetTextColor(mem, RGB(15, 23, 42));
+                    UINT align = is_numeric_display(val) ? DT_RIGHT : DT_LEFT;
+                    DrawTextA(mem, val, -1, &tr, align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                }
+            }
+            cy += rh;
+        }
+
+        RECT foot = { paper.left + 24, paper.bottom - 24, paper.right - 24, paper.bottom - 6 };
+        SelectObject(mem, font_small);
+        SetTextColor(mem, RGB(100, 116, 139));
+        DrawTextA(mem, "Saved Output Preview | Click 'Saved Preview' again to return to interactive spreadsheet editing",
+                  -1, &foot, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+        SelectObject(mem, old_p);
+        DeleteObject(border_p);
+    } else {
+        /* Interactive Spreadsheet Grid Mode (Tally Win32 style) */
+        HBRUSH white = CreateSolidBrush(RGB(255, 255, 255));
+        FillRect(mem, &rc, white);
+        DeleteObject(white);
+
+        int hdr_w = 40;
+        int hdr_h = 24;
+        HBRUSH hdr_br = CreateSolidBrush(RGB(241, 245, 249));
+        HBRUSH sel_hdr_br = CreateSolidBrush(RGB(219, 234, 254));
+        HPEN grid_p = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
+        HPEN hdr_p = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+        HPEN old_p = (HPEN)SelectObject(mem, hdr_p);
+
+        /* Corner box */
+        RECT corner = { 0, 0, hdr_w, hdr_h };
+        FillRect(mem, &corner, hdr_br);
+        SelectObject(mem, GetStockObject(NULL_BRUSH));
+        Rectangle(mem, 0, 0, hdr_w + 1, hdr_h + 1);
+
+        /* Column headers A..J */
+        int cx = hdr_w;
+        for (int c = 0; c < TALLY_COLS && cx < w; c++) {
+            int cw = tally_col_width(c);
+            RECT cr = { cx, 0, cx + cw, hdr_h };
+            FillRect(mem, &cr, (c == ts->sel_col) ? sel_hdr_br : hdr_br);
+            Rectangle(mem, cr.left, cr.top, cr.right + 1, cr.bottom + 1);
+            char col_lbl[4];
+            col_lbl[0] = (char)('A' + c);
+            col_lbl[1] = '\\0';
+            SelectObject(mem, (c == ts->sel_col) ? font_bold : font_small);
+            SetTextColor(mem, (c == ts->sel_col) ? RGB(29, 78, 216) : RGB(71, 85, 105));
+            DrawTextA(mem, col_lbl, -1, &cr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            cx += cw;
+        }
+
+        /* Rows & cells */
+        int cy = hdr_h;
+        RECT sel_rect = { 0, 0, 0, 0 };
+        int has_sel = 0;
+
+        for (int r = ts->scroll_row; r < TALLY_ROWS && cy < h; r++) {
+            int rh = tally_row_height(ts, r);
+            RECT rhr = { 0, cy, hdr_w, cy + rh };
+            FillRect(mem, &rhr, (r == ts->sel_row) ? sel_hdr_br : hdr_br);
+            SelectObject(mem, hdr_p);
+            Rectangle(mem, rhr.left, rhr.top, rhr.right + 1, rhr.bottom + 1);
+            char row_lbl[12];
+            wsprintfA(row_lbl, "%d", r + 1);
+            SelectObject(mem, (r == ts->sel_row) ? font_bold : font_small);
+            SetTextColor(mem, (r == ts->sel_row) ? RGB(29, 78, 216) : RGB(71, 85, 105));
+            DrawTextA(mem, row_lbl, -1, &rhr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            SelectObject(mem, grid_p);
+            cx = hdr_w;
+            for (int c = 0; c < TALLY_COLS && cx < w; c++) {
+                int cw = tally_col_width(c);
+                RECT cell_rc = { cx, cy, cx + cw, cy + rh };
+                Rectangle(mem, cell_rc.left, cell_rc.top, cell_rc.right + 1, cell_rc.bottom + 1);
+
+                if (ts->cells[r][c].img_slot >= 0) {
+                    RECT ir = { cell_rc.left + 4, cell_rc.top + 4, cell_rc.right - 4, cell_rc.bottom - 4 };
+                    crummy_img_draw_fit(mem, ts->cells[r][c].img_slot, ir);
+                } else {
+                    char val[96];
+                    tally_eval_cell(ts, r, c, val, sizeof(val), 0);
+                    if (val[0]) {
+                        RECT tr = { cell_rc.left + 5, cell_rc.top + 2, cell_rc.right - 5, cell_rc.bottom - 2 };
+                        SelectObject(mem, ts->cells[r][c].bold ? font_bold : font);
+                        SetTextColor(mem, (val[0] == '#') ? RGB(185, 28, 28) : RGB(15, 23, 42));
+                        UINT align = is_numeric_display(val) ? DT_RIGHT : DT_LEFT;
+                        DrawTextA(mem, val, -1, &tr, align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    }
+                }
+
+                if (r == ts->sel_row && c == ts->sel_col) {
+                    sel_rect = cell_rc;
+                    has_sel = 1;
+                }
+                cx += cw;
+            }
+            cy += rh;
+        }
+
+        if (has_sel) {
+            HPEN sel_p = CreatePen(PS_SOLID, 2, RGB(37, 99, 235));
+            SelectObject(mem, sel_p);
+            SelectObject(mem, GetStockObject(NULL_BRUSH));
+            Rectangle(mem, sel_rect.left, sel_rect.top, sel_rect.right + 1, sel_rect.bottom + 1);
+            RECT handle = { sel_rect.right - 3, sel_rect.bottom - 3, sel_rect.right + 3, sel_rect.bottom + 3 };
+            HBRUSH hbr = CreateSolidBrush(RGB(37, 99, 235));
+            FillRect(mem, &handle, hbr);
+            DeleteObject(hbr);
+            DeleteObject(sel_p);
+        }
+
+        SelectObject(mem, old_p);
+        DeleteObject(hdr_br);
+        DeleteObject(sel_hdr_br);
+        DeleteObject(grid_p);
+        DeleteObject(hdr_p);
+    }
+
+    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old_b);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+int tally_to_csv(const TallySheet *ts, char *out, size_t cap) {
+    int max_r = 0, max_c = 0;
+    for (int r = 0; r < TALLY_ROWS; r++) {
+        for (int c = 0; c < TALLY_COLS; c++) {
+            if (ts->cells[r][c].raw[0] || ts->cells[r][c].img_slot >= 0) {
+                if (r > max_r) max_r = r;
+                if (c > max_c) max_c = c;
+            }
+        }
+    }
+    size_t pos = 0;
+    for (int r = 0; r <= max_r && pos + 16 < cap; r++) {
+        for (int c = 0; c <= max_c && pos + 128 < cap; c++) {
+            if (c > 0) out[pos++] = ',';
+            if (ts->cells[r][c].img_slot >= 0 && crummy_img_path(ts->cells[r][c].img_slot)) {
+                pos += (size_t)_snprintf(out + pos, cap - pos, "#IMG:%s", crummy_img_path(ts->cells[r][c].img_slot));
+            } else {
+                pos += (size_t)_snprintf(out + pos, cap - pos, "%s", ts->cells[r][c].raw);
+            }
+        }
+        if (pos + 2 < cap) { out[pos++] = '\\r'; out[pos++] = '\\n'; }
+    }
+    out[pos] = '\\0';
+    return (int)pos;
+}
+
+void tally_from_csv(TallySheet *ts, const char *csv) {
+    tally_clear_all(ts);
+    if (!csv) return;
+    int r = 0, c = 0;
+    const char *p = csv;
+    while (*p && r < TALLY_ROWS) {
+        char tok[MAX_PATH];
+        int ti = 0;
+        while (*p && *p != ',' && *p != '\\r' && *p != '\\n' && ti < MAX_PATH - 1) {
+            tok[ti++] = *p++;
+        }
+        tok[ti] = '\\0';
+        if (c < TALLY_COLS && ti > 0) {
+            if (strncmp(tok, "#IMG:", 5) == 0) {
+                int slot = crummy_img_load(tok + 5);
+                ts->cells[r][c].img_slot = (short)slot;
+            } else {
+                lstrcpynA(ts->cells[r][c].raw, tok, (int)sizeof(ts->cells[r][c].raw));
+                if (r == 0) ts->cells[r][c].bold = 1;
+            }
+        }
+        if (*p == ',') {
+            p++;
+            c++;
+        } else {
+            while (*p == '\\r' || *p == '\\n') p++;
+            r++;
+            c = 0;
+        }
+    }
+}
+
+int tally_to_html(const TallySheet *ts, char *out, size_t cap) {
+    int max_r = 0, max_c = 0;
+    for (int r = 0; r < TALLY_ROWS; r++) {
+        for (int c = 0; c < TALLY_COLS; c++) {
+            if (ts->cells[r][c].raw[0] || ts->cells[r][c].img_slot >= 0) {
+                if (r > max_r) max_r = r;
+                if (c > max_c) max_c = c;
+            }
+        }
+    }
+    size_t pos = 0;
+    pos += (size_t)_snprintf(out + pos, cap - pos,
+        "<!DOCTYPE html><html><head><meta charset=\\"utf-8\\"><title>Tally Spreadsheet</title>"
+        "<style>body{font-family:Segoe UI,Tahoma,sans-serif;max-width:960px;margin:2rem auto;color:#0f172a}"
+        "table{border-collapse:collapse;width:100%%}th,td{border:1px solid #cbd5e1;padding:8px 10px}"
+        "th{background:#f1f5f9;text-align:left}img{max-height:72px;max-width:140px;display:block}</style></head><body>"
+        "<h2>CrummyOffice Tally Spreadsheet</h2><table>\\n");
+
+    for (int r = 0; r <= max_r && pos + 256 < cap; r++) {
+        pos += (size_t)_snprintf(out + pos, cap - pos, "<tr>");
+        for (int c = 0; c <= max_c && pos + 256 < cap; c++) {
+            const char *tag = (r == 0) ? "th" : "td";
+            const char *imgp = (ts->cells[r][c].img_slot >= 0) ? crummy_img_path(ts->cells[r][c].img_slot) : NULL;
+            if (imgp) {
+                pos += (size_t)_snprintf(out + pos, cap - pos, "<%s><img src=\\"file:///%s\\" alt=\\"Cell Image\\"/></%s>", tag, imgp, tag);
+            } else {
+                char val[96];
+                tally_eval_cell(ts, r, c, val, sizeof(val), 0);
+                pos += (size_t)_snprintf(out + pos, cap - pos, "<%s>%s</%s>", tag, val, tag);
+            }
+        }
+        pos += (size_t)_snprintf(out + pos, cap - pos, "</tr>\\n");
+    }
+    pos += (size_t)_snprintf(out + pos, cap - pos, "</table></body></html>\\n");
+    out[cap - 1] = '\\0';
+    return (int)pos;
+}
+`,
+  },
+  {
+    path: 'src/native_previews.c',
+    title: 'src/native_previews.c',
+    language: 'c',
+    summary: 'Native Win32 live Saved-Document Preview renderers & exporters for Folio, Lantern, Sketch, Ledger, Sigma, and Loom with real embedded images',
+    content: `/*
+ * CrummyOffice Native Saved-Document Preview Renderers (Folio, Lantern, Sketch, Ledger, Sigma, Loom)
+ * Modeled after Andrew D. Harris's Folio split-pane WYSIWYG paper preview architecture
+ * Copyright (C) 2026 Andrew D. Harris <andrew2325@gmail.com> using Gemini. All Glory to God in the Highest.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#define _CRT_SECURE_NO_WARNINGS
+#define _WIN32_WINNT 0x0400
+#define WINVER       0x0400
+#include "native_views.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+/* Helper: parse markdown image syntax ![Caption](C:\\path\\to\\file.png) */
+static int parse_md_image_line(const char *line, char *caption, size_t cap_c, char *path, size_t cap_p) {
+    while (*line == ' ' || *line == '\\t') line++;
+    if (line[0] != '!' || line[1] != '[') return 0;
+    const char *rb = strchr(line + 2, ']');
+    if (!rb || rb[1] != '(') return 0;
+    const char *rp = strchr(rb + 2, ')');
+    if (!rp) return 0;
+
+    size_t clen = (size_t)(rb - (line + 2));
+    if (clen >= cap_c) clen = cap_c - 1;
+    memcpy(caption, line + 2, clen);
+    caption[clen] = '\\0';
+
+    size_t plen = (size_t)(rp - (rb + 2));
+    if (plen >= cap_p) plen = cap_p - 1;
+    memcpy(path, rb + 2, plen);
+    path[plen] = '\\0';
+    return plen > 0;
+}
+
+static void draw_paper_frame(HDC mem, RECT rc, const char *header_txt, const char *footer_txt,
+                             HFONT font_small, RECT *out_body) {
+    HBRUSH slate = CreateSolidBrush(RGB(226, 232, 240));
+    FillRect(mem, &rc, slate);
+    DeleteObject(slate);
+
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    int pw = w - 36;
+    if (pw > 660) pw = 660;
+    if (pw < 200) pw = w - 12;
+    int px = (w - pw) / 2;
+    int py = 14;
+    int ph = h - 28;
+    if (ph < 120) ph = h - 12;
+
+    RECT shadow = { px + 4, py + 4, px + pw + 4, py + ph + 4 };
+    HBRUSH sh = CreateSolidBrush(RGB(148, 163, 184));
+    FillRect(mem, &shadow, sh);
+    DeleteObject(sh);
+
+    RECT paper = { px, py, px + pw, py + ph };
+    HBRUSH wh = CreateSolidBrush(RGB(255, 255, 255));
+    FillRect(mem, &paper, wh);
+    DeleteObject(wh);
+
+    HPEN bp = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+    HPEN old_p = (HPEN)SelectObject(mem, bp);
+    SelectObject(mem, GetStockObject(NULL_BRUSH));
+    Rectangle(mem, paper.left, paper.top, paper.right, paper.bottom);
+
+    SetBkMode(mem, TRANSPARENT);
+    SelectObject(mem, font_small);
+    SetTextColor(mem, RGB(148, 163, 184));
+    RECT hrc = { paper.left + 26, paper.top + 10, paper.right - 26, paper.top + 26 };
+    DrawTextA(mem, header_txt, -1, &hrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    MoveToEx(mem, paper.left + 26, paper.top + 28, NULL);
+    LineTo(mem, paper.right - 26, paper.top + 28);
+
+    MoveToEx(mem, paper.left + 26, paper.bottom - 26, NULL);
+    LineTo(mem, paper.right - 26, paper.bottom - 26);
+    RECT frc = { paper.left + 26, paper.bottom - 22, paper.right - 26, paper.bottom - 6 };
+    DrawTextA(mem, footer_txt, -1, &frc, DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+    SelectObject(mem, old_p);
+    DeleteObject(bp);
+
+    out_body->left   = paper.left + 28;
+    out_body->top    = paper.top + 38;
+    out_body->right  = paper.right - 28;
+    out_body->bottom = paper.bottom - 32;
+}
+
+/* ==================== 1. FOLIO SAVED DOCUMENT PREVIEW ==================== */
+void folio_paint_preview(HDC hdc, RECT rc, const char *text,
+                         HFONT font, HFONT font_bold, HFONT font_title, HFONT font_small) {
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HBITMAP old_b = (HBITMAP)SelectObject(mem, bmp);
+
+    RECT body;
+    draw_paper_frame(mem, rc, "FOLIO SAVED DOCUMENT PREVIEW (US LETTER)", "Page 1 of 1 | CrummyOffice Folio",
+                     font_small, &body);
+
+    const char *p = text ? text : "";
+    int y = body.top;
+    int bw = body.right - body.left;
+
+    while (*p && y < body.bottom - 14) {
+        char line[512];
+        int li = 0;
+        while (*p && *p != '\\r' && *p != '\\n' && li < 510) line[li++] = *p++;
+        line[li] = '\\0';
+        while (*p == '\\r' || *p == '\\n') p++;
+
+        if (li == 0) { y += 10; continue; }
+        if (line[0] == '=' && line[1] == '=' && line[2] == '=') continue;
+
+        char cap[128], imgp[MAX_PATH];
+        if (parse_md_image_line(line, cap, sizeof(cap), imgp, sizeof(imgp))) {
+            int slot = crummy_img_load(imgp);
+            int ih = 112;
+            if (y + ih > body.bottom - 16) ih = body.bottom - y - 16;
+            if (ih > 24) {
+                RECT frame = { body.left + 8, y + 2, body.right - 8, y + ih };
+                HBRUSH ibg = CreateSolidBrush(RGB(248, 250, 252));
+                FillRect(mem, &frame, ibg);
+                DeleteObject(ibg);
+                HPEN ip = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+                HPEN op = (HPEN)SelectObject(mem, ip);
+                SelectObject(mem, GetStockObject(NULL_BRUSH));
+                Rectangle(mem, frame.left, frame.top, frame.right, frame.bottom);
+                SelectObject(mem, op);
+                DeleteObject(ip);
+                if (slot >= 0) {
+                    RECT ir = { frame.left + 6, frame.top + 6, frame.right - 6, frame.bottom - 6 };
+                    crummy_img_draw_fit(mem, slot, ir);
+                } else {
+                    SelectObject(mem, font_small);
+                    SetTextColor(mem, RGB(180, 83, 9));
+                    DrawTextA(mem, "[Image file not found on disk]", -1, &frame,
+                              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
+                y += ih + 4;
+                if (cap[0] && y < body.bottom - 14) {
+                    RECT crc = { body.left, y, body.right, y + 16 };
+                    SelectObject(mem, font_small);
+                    SetTextColor(mem, RGB(100, 116, 139));
+                    DrawTextA(mem, cap, -1, &crc, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    y += 18;
+                }
+            }
+            continue;
+        }
+
+        if (strncmp(line, "# ", 2) == 0) {
+            SelectObject(mem, font_title);
+            SetTextColor(mem, RGB(15, 23, 42));
+            RECT tr = { body.left, y, body.right, body.bottom };
+            int dh = DrawTextA(mem, line + 2, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            y += dh + 6;
+            HPEN rp = CreatePen(PS_SOLID, 2, RGB(37, 99, 235));
+            HPEN op = (HPEN)SelectObject(mem, rp);
+            MoveToEx(mem, body.left, y, NULL);
+            LineTo(mem, body.left + (bw > 180 ? 180 : bw), y);
+            SelectObject(mem, op);
+            DeleteObject(rp);
+            y += 10;
+        } else if (strncmp(line, "## ", 3) == 0 || strncmp(line, "### ", 4) == 0) {
+            const char *txt = (line[2] == '#') ? line + 4 : line + 3;
+            SelectObject(mem, font_bold);
+            SetTextColor(mem, RGB(30, 58, 138));
+            RECT tr = { body.left, y + 4, body.right, body.bottom };
+            int dh = DrawTextA(mem, txt, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            y += dh + 8;
+        } else if (line[0] == '>' && line[1] == ' ') {
+            RECT qbg = { body.left + 8, y, body.right - 4, y + 24 };
+            HBRUSH qb = CreateSolidBrush(RGB(241, 245, 249));
+            FillRect(mem, &qbg, qb);
+            DeleteObject(qb);
+            RECT bar = { body.left + 8, y, body.left + 12, y + 24 };
+            HBRUSH bb = CreateSolidBrush(RGB(59, 130, 246));
+            FillRect(mem, &bar, bb);
+            DeleteObject(bb);
+            SelectObject(mem, font);
+            SetTextColor(mem, RGB(51, 65, 85));
+            RECT tr = { body.left + 18, y + 3, body.right - 8, body.bottom };
+            int dh = DrawTextA(mem, line + 2, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            y += (dh > 20 ? dh : 20) + 8;
+        } else if (line[0] == '|') {
+            /* Compact table row rendering */
+            if (strstr(line, "---")) continue;
+            RECT rrc = { body.left, y, body.right, y + 22 };
+            HPEN tp = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+            HPEN op = (HPEN)SelectObject(mem, tp);
+            SelectObject(mem, GetStockObject(NULL_BRUSH));
+            Rectangle(mem, rrc.left, rrc.top, rrc.right, rrc.bottom);
+            SelectObject(mem, op);
+            DeleteObject(tp);
+            SelectObject(mem, font_small);
+            SetTextColor(mem, RGB(15, 23, 42));
+            RECT tr = { rrc.left + 8, rrc.top + 3, rrc.right - 8, rrc.bottom - 2 };
+            DrawTextA(mem, line, -1, &tr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            y += 22;
+        } else if ((line[0] == '-' || line[0] == '*') && line[1] == ' ') {
+            SelectObject(mem, font);
+            SetTextColor(mem, RGB(37, 99, 235));
+            RECT dot = { body.left + 6, y, body.left + 18, y + 18 };
+            DrawTextA(mem, "*", -1, &dot, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+            SetTextColor(mem, RGB(30, 41, 59));
+            RECT tr = { body.left + 20, y, body.right, body.bottom };
+            int dh = DrawTextA(mem, line + 2, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            y += dh + 4;
+        } else {
+            SelectObject(mem, font);
+            SetTextColor(mem, RGB(30, 41, 59));
+            RECT tr = { body.left, y, body.right, body.bottom };
+            int dh = DrawTextA(mem, line, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            y += dh + 6;
+        }
+    }
+
+    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old_b);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+int folio_to_html(const char *text, char *out, size_t cap) {
+    size_t pos = 0;
+    pos += (size_t)_snprintf(out + pos, cap - pos,
+        "<!DOCTYPE html><html><head><meta charset=\\"utf-8\\"><title>Folio Document</title>"
+        "<style>body{font-family:Georgia,serif;max-width:740px;margin:2.5rem auto;padding:0 1.5rem;line-height:1.65;color:#0f172a}"
+        "h1{border-bottom:2px solid #2563eb;padding-bottom:6px}blockquote{border-left:4px solid #3b82f6;margin:1rem 0;padding:.5rem 1rem;background:#f8fafc}"
+        "figure{margin:1.25rem 0;text-align:center}figure img{max-width:100%%;border:1px solid #cbd5e1;border-radius:4px}"
+        "figcaption{font-size:.85rem;color:#64748b;margin-top:4px}</style></head><body>\\n");
+
+    const char *p = text ? text : "";
+    while (*p && pos + 256 < cap) {
+        char line[512];
+        int li = 0;
+        while (*p && *p != '\\r' && *p != '\\n' && li < 510) line[li++] = *p++;
+        line[li] = '\\0';
+        while (*p == '\\r' || *p == '\\n') p++;
+        if (li == 0 || (line[0] == '=' && line[1] == '=')) continue;
+
+        char cap_t[128], imgp[MAX_PATH];
+        if (parse_md_image_line(line, cap_t, sizeof(cap_t), imgp, sizeof(imgp))) {
+            pos += (size_t)_snprintf(out + pos, cap - pos,
+                "<figure><img src=\\"file:///%s\\" alt=\\"%s\\"/><figcaption>%s</figcaption></figure>\\n",
+                imgp, cap_t, cap_t);
+        } else if (strncmp(line, "# ", 2) == 0) {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "<h1>%s</h1>\\n", line + 2);
+        } else if (strncmp(line, "## ", 3) == 0) {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "<h2>%s</h2>\\n", line + 3);
+        } else if (strncmp(line, "### ", 4) == 0) {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "<h3>%s</h3>\\n", line + 4);
+        } else if (line[0] == '>' && line[1] == ' ') {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "<blockquote>%s</blockquote>\\n", line + 2);
+        } else if ((line[0] == '-' || line[0] == '*') && line[1] == ' ') {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "<p>&bull; %s</p>\\n", line + 2);
+        } else {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "<p>%s</p>\\n", line);
+        }
+    }
+    pos += (size_t)_snprintf(out + pos, cap - pos, "</body></html>\\n");
+    out[cap - 1] = '\\0';
+    return (int)pos;
+}
+
+/* ==================== 2. LANTERN SLIDE & HANDOUT PREVIEW ==================== */
+void lantern_paint_slide(HDC hdc, RECT rc, const char *src, int *slide_idx, int preview_mode,
+                         HFONT font, HFONT font_bold, HFONT font_slide, HFONT font_small) {
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HBITMAP old_b = (HBITMAP)SelectObject(mem, bmp);
+
+    HBRUSH bg = CreateSolidBrush(preview_mode ? RGB(226, 232, 240) : RGB(15, 23, 42));
+    FillRect(mem, &rc, bg);
+    DeleteObject(bg);
+
+    int cw = w - 40;
+    int ch = (cw * 9) / 16;
+    if (ch > h - 64) {
+        ch = h - 64;
+        cw = (ch * 16) / 9;
+    }
+    if (cw < 180) cw = w - 20;
+    if (ch < 120) ch = h - 44;
+    int cx = (w - cw) / 2;
+    int cy = (h - ch - 24) / 2;
+    if (cy < 14) cy = 14;
+
+    RECT card = { cx, cy, cx + cw, cy + ch };
+    HBRUSH white = CreateSolidBrush(RGB(255, 255, 255));
+    FillRect(mem, &card, white);
+    DeleteObject(white);
+
+    RECT accent = { card.left, card.top, card.right, card.top + 8 };
+    HBRUSH ab = CreateSolidBrush(RGB(37, 99, 235));
+    FillRect(mem, &accent, ab);
+    DeleteObject(ab);
+
+    const char *s = src ? src : "";
+    int slide_count = 1;
+    for (const char *p = s; *p; p++) {
+        if (p[0] == '-' && p[1] == '-' && p[2] == '-') slide_count++;
+    }
+    if (*slide_idx >= slide_count) *slide_idx = slide_count - 1;
+    if (*slide_idx < 0) *slide_idx = 0;
+
+    int cur = 0;
+    const char *start = s;
+    const char *end = s + lstrlenA(s);
+    for (const char *p = s; *p; p++) {
+        if (p[0] == '-' && p[1] == '-' && p[2] == '-') {
+            if (cur == *slide_idx) { end = p; break; }
+            cur++;
+            p += 3;
+            while (*p == '\\r' || *p == '\\n') p++;
+            start = p;
+        }
+    }
+
+    SetBkMode(mem, TRANSPARENT);
+    int y = card.top + 22;
+    int first_line = 1;
+    const char *p = start;
+    while (p < end && y < card.bottom - 18) {
+        char line[384];
+        int li = 0;
+        while (p < end && *p && *p != '\\r' && *p != '\\n' && li < 382) line[li++] = *p++;
+        line[li] = '\\0';
+        while (p < end && (*p == '\\r' || *p == '\\n')) p++;
+        if (li == 0) continue;
+
+        char cap[128], imgp[MAX_PATH];
+        if (parse_md_image_line(line, cap, sizeof(cap), imgp, sizeof(imgp))) {
+            int slot = crummy_img_load(imgp);
+            int ih = card.bottom - y - 16;
+            if (ih > 130) ih = 130;
+            if (ih > 28 && slot >= 0) {
+                RECT ir = { card.left + 24, y + 4, card.right - 24, y + ih };
+                crummy_img_draw_fit(mem, slot, ir);
+                y += ih + 6;
+            }
+            continue;
+        }
+
+        RECT tr = { card.left + 24, y, card.right - 24, card.bottom - 14 };
+        if (first_line) {
+            SelectObject(mem, font_slide ? font_slide : font_bold);
+            SetTextColor(mem, RGB(15, 23, 42));
+            int dh = DrawTextA(mem, line, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            y += dh + 12;
+            first_line = 0;
+        } else {
+            SelectObject(mem, font);
+            SetTextColor(mem, RGB(51, 65, 85));
+            int dh = DrawTextA(mem, line, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            y += dh + 6;
+        }
+    }
+
+    char footer[96];
+    wsprintfA(footer, "%s | Slide %d of %d",
+              preview_mode ? "Saved Handout Preview" : "Lantern 16:9 Stage",
+              *slide_idx + 1, slide_count);
+    RECT foot_rc = { rc.left + 16, rc.bottom - 24, rc.right - 16, rc.bottom - 4 };
+    SetTextColor(mem, preview_mode ? RGB(71, 85, 105) : RGB(203, 213, 225));
+    SelectObject(mem, font_small);
+    DrawTextA(mem, footer, -1, &foot_rc, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
+
+    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old_b);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+int lantern_to_html(const char *src, char *out, size_t cap) {
+    size_t pos = 0;
+    pos += (size_t)_snprintf(out + pos, cap - pos,
+        "<!DOCTYPE html><html><head><meta charset=\\"utf-8\\"><title>Lantern Presentation</title>"
+        "<style>body{font-family:Segoe UI,Tahoma,sans-serif;background:#e2e8f0;padding:2rem}"
+        ".slide{max-width:780px;margin:0 auto 1.5rem;background:#fff;border-top:6px solid #2563eb;padding:2rem;box-shadow:0 4px 12px rgba(0,0,0,.08)}"
+        ".slide img{max-width:100%%;max-height:260px;margin-top:.75rem}</style></head><body>\\n<div class=\\"slide\\">\\n");
+
+    const char *p = src ? src : "";
+    int first = 1;
+    while (*p && pos + 256 < cap) {
+        char line[384];
+        int li = 0;
+        while (*p && *p != '\\r' && *p != '\\n' && li < 382) line[li++] = *p++;
+        line[li] = '\\0';
+        while (*p == '\\r' || *p == '\\n') p++;
+        if (li == 0) continue;
+        if (strncmp(line, "---", 3) == 0) {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "</div>\\n<div class=\\"slide\\">\\n");
+            first = 1;
+            continue;
+        }
+        char cap_t[128], imgp[MAX_PATH];
+        if (parse_md_image_line(line, cap_t, sizeof(cap_t), imgp, sizeof(imgp))) {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "<img src=\\"file:///%s\\" alt=\\"%s\\"/>\\n", imgp, cap_t);
+        } else if (first) {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "<h2>%s</h2>\\n", line);
+            first = 0;
+        } else {
+            pos += (size_t)_snprintf(out + pos, cap - pos, "<p>%s</p>\\n", line);
+        }
+    }
+    pos += (size_t)_snprintf(out + pos, cap - pos, "</div></body></html>\\n");
+    out[cap - 1] = '\\0';
+    return (int)pos;
+}
+
+/* ==================== 3. SKETCH VECTOR + IMAGE CANVAS ==================== */
+void sketch_paint(HDC hdc, RECT rc, const NativeSketchShape *shapes, int count, int sel_idx,
+                  int preview_mode, HFONT font_bold, HFONT font_small) {
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HBITMAP old_b = (HBITMAP)SelectObject(mem, bmp);
+
+    HBRUSH bg = CreateSolidBrush(preview_mode ? RGB(255, 255, 255) : RGB(248, 250, 252));
+    FillRect(mem, &rc, bg);
+    DeleteObject(bg);
+
+    if (!preview_mode) {
+        for (int y = 20; y < h; y += 24) {
+            for (int x = 20; x < w; x += 24) {
+                SetPixel(mem, x, y, RGB(203, 213, 225));
+            }
+        }
+    }
+
+    SetBkMode(mem, TRANSPARENT);
+    for (int i = 0; i < count; i++) {
+        const NativeSketchShape *s = &shapes[i];
+        if (s->kind == 3 && s->img_slot >= 0) {
+            RECT ir = { s->x, s->y, s->x + s->w, s->y + s->h };
+            crummy_img_draw_fit(mem, s->img_slot, ir);
+            if (!preview_mode) {
+                HPEN ip = CreatePen(PS_DASH, 1, (i == sel_idx) ? RGB(37, 99, 235) : RGB(148, 163, 184));
+                HPEN op = (HPEN)SelectObject(mem, ip);
+                SelectObject(mem, GetStockObject(NULL_BRUSH));
+                Rectangle(mem, ir.left, ir.top, ir.right, ir.bottom);
+                SelectObject(mem, op);
+                DeleteObject(ip);
+            }
+            continue;
+        }
+
+        COLORREF stroke = RGB(29, 78, 216);
+        COLORREF fill = RGB(219, 234, 254);
+        if (s->kind == 1) { stroke = RGB(180, 83, 9); fill = RGB(254, 243, 199); }
+        else if (s->kind == 2) { stroke = RGB(4, 120, 87); fill = RGB(209, 250, 229); }
+
+        HPEN pen = CreatePen(PS_SOLID, (!preview_mode && i == sel_idx) ? 3 : 2, stroke);
+        HBRUSH br = CreateSolidBrush(fill);
+        HPEN old_p = (HPEN)SelectObject(mem, pen);
+        HBRUSH old_br = (HBRUSH)SelectObject(mem, br);
+
+        if (s->kind == 0) {
+            RoundRect(mem, s->x, s->y, s->x + s->w, s->y + s->h, 10, 10);
+        } else if (s->kind == 1) {
+            Ellipse(mem, s->x, s->y, s->x + s->w, s->y + s->h);
+        } else {
+            POINT pts[4];
+            pts[0].x = s->x + s->w / 2; pts[0].y = s->y;
+            pts[1].x = s->x + s->w;     pts[1].y = s->y + s->h / 2;
+            pts[2].x = s->x + s->w / 2; pts[2].y = s->y + s->h;
+            pts[3].x = s->x;            pts[3].y = s->y + s->h / 2;
+            Polygon(mem, pts, 4);
+        }
+
+        RECT lbl = { s->x + 6, s->y + 6, s->x + s->w - 6, s->y + s->h - 6 };
+        SelectObject(mem, font_bold);
+        SetTextColor(mem, RGB(15, 23, 42));
+        DrawTextA(mem, s->label, -1, &lbl, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+        SelectObject(mem, old_p);
+        SelectObject(mem, old_br);
+        DeleteObject(pen);
+        DeleteObject(br);
+    }
+
+    RECT foot = { 10, h - 20, w - 10, h - 4 };
+    SelectObject(mem, font_small);
+    SetTextColor(mem, RGB(100, 116, 139));
+    DrawTextA(mem, preview_mode ? "Saved W3C SVG Output Preview (Clean Artboard)" : "Click canvas to place shape | Click 'Saved Preview' for clean SVG output",
+              -1, &foot, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old_b);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+int sketch_to_svg(const NativeSketchShape *shapes, int count, char *out, size_t cap) {
+    size_t pos = 0;
+    pos += (size_t)_snprintf(out + pos, cap - pos,
+        "<svg xmlns=\\"http://www.w3.org/2000/svg\\" width=\\"640\\" height=\\"420\\" viewBox=\\"0 0 640 420\\">\\n"
+        "  <rect width=\\"100%%\\" height=\\"100%%\\" fill=\\"#ffffff\\"/>\\n");
+    for (int i = 0; i < count && pos + 256 < cap; i++) {
+        const NativeSketchShape *s = &shapes[i];
+        if (s->kind == 3 && s->img_slot >= 0 && crummy_img_path(s->img_slot)) {
+            pos += (size_t)_snprintf(out + pos, cap - pos,
+                "  <image href=\\"file:///%s\\" x=\\"%d\\" y=\\"%d\\" width=\\"%d\\" height=\\"%d\\" preserveAspectRatio=\\"xMidYMid meet\\"/>\\n",
+                crummy_img_path(s->img_slot), s->x, s->y, s->w, s->h);
+            continue;
+        }
+        if (s->kind == 0) {
+            pos += (size_t)_snprintf(out + pos, cap - pos,
+                "  <rect x=\\"%d\\" y=\\"%d\\" width=\\"%d\\" height=\\"%d\\" rx=\\"8\\" fill=\\"#dbeafe\\" stroke=\\"#1d4ed8\\" stroke-width=\\"2\\"/>\\n",
+                s->x, s->y, s->w, s->h);
+        } else if (s->kind == 1) {
+            pos += (size_t)_snprintf(out + pos, cap - pos,
+                "  <ellipse cx=\\"%d\\" cy=\\"%d\\" rx=\\"%d\\" ry=\\"%d\\" fill=\\"#fef3c7\\" stroke=\\"#b45309\\" stroke-width=\\"2\\"/>\\n",
+                s->x + s->w / 2, s->y + s->h / 2, s->w / 2, s->h / 2);
+        } else {
+            pos += (size_t)_snprintf(out + pos, cap - pos,
+                "  <polygon points=\\"%d,%d %d,%d %d,%d %d,%d\\" fill=\\"#d1fae5\\" stroke=\\"#047857\\" stroke-width=\\"2\\"/>\\n",
+                s->x + s->w / 2, s->y, s->x + s->w, s->y + s->h / 2,
+                s->x + s->w / 2, s->y + s->h, s->x, s->y + s->h / 2);
+        }
+        pos += (size_t)_snprintf(out + pos, cap - pos,
+            "  <text x=\\"%d\\" y=\\"%d\\" text-anchor=\\"middle\\" font-family=\\"sans-serif\\" font-size=\\"13\\" fill=\\"#0f172a\\">%s</text>\\n",
+            s->x + s->w / 2, s->y + s->h / 2 + 4, s->label);
+    }
+    pos += (size_t)_snprintf(out + pos, cap - pos, "</svg>\\n");
+    out[cap - 1] = '\\0';
+    return (int)pos;
+}
+
+/* ==================== 4. LEDGER TABLE & SQL SAVED PREVIEW ==================== */
+int ledger_to_sql(const char *csv, char *out, size_t cap) {
+    size_t pos = 0;
+    pos += (size_t)_snprintf(out + pos, cap - pos,
+        "-- CrummyOffice Ledger Saved SQL Export (Zero-JVM)\\r\\n"
+        "CREATE TABLE IF NOT EXISTS records (\\r\\n"
+        "  id INTEGER PRIMARY KEY, name TEXT, role TEXT, status TEXT\\r\\n"
+        ");\\r\\n\\r\\n");
+    const char *p = csv ? csv : "";
+    while (*p && *p != '\\n') p++;
+    if (*p == '\\n') p++;
+
+    while (*p && pos + 256 < cap) {
+        char line[256];
+        int li = 0;
+        while (*p && *p != '\\r' && *p != '\\n' && li < 254) line[li++] = *p++;
+        line[li] = '\\0';
+        while (*p == '\\r' || *p == '\\n') p++;
+        if (li == 0) continue;
+
+        char cols[4][64];
+        memset(cols, 0, sizeof(cols));
+        int ci = 0;
+        const char *q = line;
+        while (*q && ci < 4) {
+            int k = 0;
+            while (*q && *q != ',' && k < 62) cols[ci][k++] = *q++;
+            cols[ci][k] = '\\0';
+            if (*q == ',') q++;
+            ci++;
+        }
+        pos += (size_t)_snprintf(out + pos, cap - pos,
+            "INSERT INTO records VALUES (%s, '%s', '%s', '%s');\\r\\n",
+            cols[0][0] ? cols[0] : "0", cols[1], cols[2], cols[3]);
+    }
+    out[cap - 1] = '\\0';
+    return (int)pos;
+}
+
+void ledger_paint_preview(HDC hdc, RECT rc, const char *csv, int show_sql,
+                          HFONT font, HFONT font_bold, HFONT font_small) {
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HBITMAP old_b = (HBITMAP)SelectObject(mem, bmp);
+
+    RECT body;
+    draw_paper_frame(mem, rc,
+                     show_sql ? "LEDGER SAVED .SQL SCRIPT PREVIEW" : "LEDGER SAVED DATABASE REPORT PREVIEW",
+                     "CrummyOffice Ledger | Zero-JVM Relational Store",
+                     font_small, &body);
+
+    if (show_sql) {
+        char sql[8192];
+        ledger_to_sql(csv, sql, sizeof(sql));
+        SelectObject(mem, font_small);
+        SetTextColor(mem, RGB(15, 23, 42));
+        DrawTextA(mem, sql, -1, &body, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+    } else {
+        const char *p = csv ? csv : "";
+        int y = body.top;
+        int bw = body.right - body.left;
+        int row_idx = 0;
+        HPEN bp = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+        HPEN op = (HPEN)SelectObject(mem, bp);
+
+        while (*p && y < body.bottom - 24) {
+            char line[256];
+            int li = 0;
+            while (*p && *p != '\\r' && *p != '\\n' && li < 254) line[li++] = *p++;
+            line[li] = '\\0';
+            while (*p == '\\r' || *p == '\\n') p++;
+            if (li == 0) continue;
+
+            char cols[4][64];
+            memset(cols, 0, sizeof(cols));
+            int ci = 0;
+            const char *q = line;
+            while (*q && ci < 4) {
+                int k = 0;
+                while (*q && *q != ',' && k < 62) cols[ci][k++] = *q++;
+                cols[ci][k] = '\\0';
+                if (*q == ',') q++;
+                ci++;
+            }
+
+            RECT row_rc = { body.left, y, body.right, y + 24 };
+            HBRUSH rb = CreateSolidBrush(row_idx == 0 ? RGB(30, 58, 138) : ((row_idx % 2) ? RGB(248, 250, 252) : RGB(255, 255, 255)));
+            FillRect(mem, &row_rc, rb);
+            DeleteObject(rb);
+
+            int cw = bw / 4;
+            for (int c = 0; c < 4; c++) {
+                RECT cr = { body.left + c * cw, y, body.left + (c + 1) * cw, y + 24 };
+                SelectObject(mem, GetStockObject(NULL_BRUSH));
+                Rectangle(mem, cr.left, cr.top, cr.right, cr.bottom);
+                RECT tr = { cr.left + 6, cr.top + 3, cr.right - 6, cr.bottom - 3 };
+                SelectObject(mem, row_idx == 0 ? font_bold : font);
+                SetTextColor(mem, row_idx == 0 ? RGB(255, 255, 255) : RGB(15, 23, 42));
+                DrawTextA(mem, cols[c], -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            }
+            y += 24;
+            row_idx++;
+        }
+        SelectObject(mem, op);
+        DeleteObject(bp);
+    }
+
+    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old_b);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+/* ==================== 5. SIGMA TYPESET FORMULA PREVIEW ==================== */
+void sigma_paint_preview(HDC hdc, RECT rc, const char *formula, int preview_mode,
+                         HFONT font, HFONT font_bold, HFONT font_math, HFONT font_small) {
+    (void)preview_mode;
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HBITMAP old_b = (HBITMAP)SelectObject(mem, bmp);
+
+    RECT body;
+    draw_paper_frame(mem, rc, "SIGMA TYPESET MATHML SAVED PREVIEW", "W3C MathML 3.0 | CrummyOffice Sigma",
+                     font_small, &body);
+
+    const char *p = formula ? formula : "";
+    int y = body.top + 6;
+    while (*p && y < body.bottom - 28) {
+        char line[256];
+        int li = 0;
+        while (*p && *p != '\\r' && *p != '\\n' && li < 254) line[li++] = *p++;
+        line[li] = '\\0';
+        while (*p == '\\r' || *p == '\\n') p++;
+        if (li == 0) { y += 12; continue; }
+
+        /* Visual fraction renderer for frac(num, den) */
+        const char *fp = strstr(line, "frac(");
+        const char *comma = fp ? strchr(fp + 5, ',') : NULL;
+        const char *rp = comma ? strchr(comma + 1, ')') : NULL;
+        if (fp && comma && rp) {
+            char num[96], den[96];
+            size_t nl = (size_t)(comma - (fp + 5)); if (nl > 95) nl = 95;
+            size_t dl = (size_t)(rp - (comma + 1)); if (dl > 95) dl = 95;
+            memcpy(num, fp + 5, nl); num[nl] = '\\0';
+            memcpy(den, comma + 1, dl); den[dl] = '\\0';
+
+            RECT nr = { body.left + 20, y, body.right - 20, y + 26 };
+            SelectObject(mem, font_math ? font_math : font_bold);
+            SetTextColor(mem, RGB(15, 23, 42));
+            DrawTextA(mem, num, -1, &nr, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            HPEN bar = CreatePen(PS_SOLID, 2, RGB(15, 23, 42));
+            HPEN op = (HPEN)SelectObject(mem, bar);
+            int cx = (body.left + body.right) / 2;
+            MoveToEx(mem, cx - 72, y + 28, NULL);
+            LineTo(mem, cx + 72, y + 28);
+            SelectObject(mem, op);
+            DeleteObject(bar);
+
+            RECT dr = { body.left + 20, y + 32, body.right - 20, y + 58 };
+            DrawTextA(mem, den, -1, &dr, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+            y += 68;
+        } else {
+            RECT tr = { body.left + 12, y, body.right - 12, body.bottom };
+            SelectObject(mem, font_math ? font_math : font);
+            SetTextColor(mem, RGB(15, 23, 42));
+            int dh = DrawTextA(mem, line, -1, &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+            y += dh + 16;
+        }
+    }
+
+    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old_b);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+/* ==================== 6. LOOM STATIC WEB SITE SAVED PREVIEW ==================== */
+static int prev_starts_ci(const char *s, const char *prefix) {
+    while (*prefix) {
+        if (toupper((unsigned char)*s) != toupper((unsigned char)*prefix)) return 0;
+        s++;
+        prefix++;
+    }
+    return 1;
+}
+
+void loom_paint_preview(HDC hdc, RECT rc, const char *html, int preview_mode,
+                        HFONT font, HFONT font_bold, HFONT font_title, HFONT font_small) {
+    (void)preview_mode;
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HBITMAP old_b = (HBITMAP)SelectObject(mem, bmp);
+
+    /* Mini static browser chrome */
+    HBRUSH wh = CreateSolidBrush(RGB(255, 255, 255));
+    FillRect(mem, &rc, wh);
+    DeleteObject(wh);
+
+    RECT bar = { 0, 0, w, 28 };
+    HBRUSH bbr = CreateSolidBrush(RGB(241, 245, 249));
+    FillRect(mem, &bar, bbr);
+    DeleteObject(bbr);
+
+    RECT addr = { 10, 4, w - 10, 24 };
+    HBRUSH abr = CreateSolidBrush(RGB(255, 255, 255));
+    FillRect(mem, &addr, abr);
+    DeleteObject(abr);
+    HPEN ap = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+    HPEN op = (HPEN)SelectObject(mem, ap);
+    SelectObject(mem, GetStockObject(NULL_BRUSH));
+    Rectangle(mem, addr.left, addr.top, addr.right, addr.bottom);
+    SelectObject(mem, op);
+    DeleteObject(ap);
+
+    SetBkMode(mem, TRANSPARENT);
+    SelectObject(mem, font_small);
+    SetTextColor(mem, RGB(71, 85, 105));
+    RECT atxt = { 18, 6, w - 18, 22 };
+    DrawTextA(mem, "file:///index.html  (Loom Live Saved HTML Preview - Zero JS)", -1, &atxt,
+              DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+    /* Lightweight HTML tag scanner for <h1>, <h2>, <p>, <li>, <img>, <footer> */
+    const char *p = html ? html : "";
+    int y = 42;
+    int margin = 24;
+    const char *body_start = strstr(p, "<body");
+    if (body_start) {
+        const char *gt = strchr(body_start, '>');
+        if (gt) p = gt + 1;
+    }
+
+    while (*p && y < h - 18) {
+        const char *lt = strchr(p, '<');
+        if (!lt) break;
+        p = lt + 1;
+        if (prev_starts_ci(p, "img ")) {
+            const char *src = strstr(p, "src=\\"");
+            if (src) {
+                src += 5;
+                if (strncmp(src, "file:///", 8) == 0) src += 8;
+                const char *eq = strchr(src, '"');
+                if (eq) {
+                    char imgp[MAX_PATH];
+                    size_t len = (size_t)(eq - src);
+                    if (len >= MAX_PATH) len = MAX_PATH - 1;
+                    memcpy(imgp, src, len);
+                    imgp[len] = '\\0';
+                    int slot = crummy_img_load(imgp);
+                    if (slot >= 0) {
+                        RECT ir = { margin, y, w - margin, y + 120 };
+                        crummy_img_draw_fit(mem, slot, ir);
+                        y += 128;
+                    }
+                }
+            }
+            const char *gt = strchr(p, '>');
+            if (!gt) break;
+            p = gt + 1;
+            continue;
+        }
+
+        int kind = 0; /* 1=h1, 2=h2, 3=p/li, 4=footer */
+        if (prev_starts_ci(p, "h1>") || prev_starts_ci(p, "h1 ")) kind = 1;
+        else if (prev_starts_ci(p, "h2>") || prev_starts_ci(p, "h2 ")) kind = 2;
+        else if (prev_starts_ci(p, "p>") || prev_starts_ci(p, "p ") || prev_starts_ci(p, "li>")) kind = 3;
+        else if (prev_starts_ci(p, "footer>") || prev_starts_ci(p, "footer ")) kind = 4;
+
+        const char *gt = strchr(p, '>');
+        if (!gt) break;
+        p = gt + 1;
+        if (kind == 0) continue;
+
+        const char *close = strchr(p, '<');
+        if (!close) break;
+        char txt[512];
+        size_t tl = (size_t)(close - p);
+        if (tl >= sizeof(txt)) tl = sizeof(txt) - 1;
+        memcpy(txt, p, tl);
+        txt[tl] = '\\0';
+        p = close;
+
+        RECT tr = { margin, y, w - margin, h - 12 };
+        if (kind == 1) {
+            SelectObject(mem, font_title);
+            SetTextColor(mem, RGB(29, 78, 216));
+        } else if (kind == 2) {
+            SelectObject(mem, font_bold);
+            SetTextColor(mem, RGB(15, 23, 42));
+        } else if (kind == 4) {
+            y += 12;
+            tr.top = y;
+            SelectObject(mem, font_small);
+            SetTextColor(mem, RGB(100, 116, 139));
+        } else {
+            SelectObject(mem, font);
+            SetTextColor(mem, RGB(30, 41, 59));
+        }
+        int dh = DrawTextA(mem, txt, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+        y += dh + 10;
+    }
+
+    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old_b);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+`,
+  },
+  {
     path: 'src/main.c',
     title: 'src/main.c',
     language: 'c',
@@ -747,6 +2496,7 @@ size_t odf_stream_extract_text(const char *xml_chunk, size_t len, PieceTable *pt
 #include <ctype.h>
 #include "piece_table.h"
 #include "image_cache.h"
+#include "native_views.h"
 
 extern size_t odf_stream_extract_text(const char *xml_chunk, size_t len, PieceTable *pt);
 
@@ -768,9 +2518,12 @@ extern size_t odf_stream_extract_text(const char *xml_chunk, size_t len, PieceTa
 #define IDC_EDITOR       2001
 #define IDC_STATUS       2002
 #define IDC_CANVAS       2003
+#define IDC_TALLY_REF    2010
+#define IDC_TALLY_FX     2011
+#define IDC_TALLY_APPLY  2012
+#define IDC_ACT_COUNT    6
 #define IDC_ACT_1        2201
-#define IDC_ACT_2        2202
-#define IDC_ACT_3        2203
+#define IDC_ACT_6        2206
 
 typedef enum {
     APP_HOME    = -1,
@@ -801,40 +2554,32 @@ static const char *APP_SUBTITLES[APP_COUNT] = {
 };
 
 static const char *APP_DESCRIPTIONS[APP_COUNT] = {
-    "Piece-table word processor (.txt, .md, .odt, .docx, HTML export)",
-    "Sparse CSV/TSV spreadsheet with =SUM/=AVG recalculation",
-    "Lightweight slide decks with live GDI slide preview",
-    "Interactive vector diagram canvas with W3C .svg export",
-    "Zero-JVM flat-table relational database & SQL export",
-    "Mathematical formula & W3C MathML editor with live preview",
-    "Zero-JavaScript static HTML website builder + browser preview"
+    "Split-pane word processor with live saved-page preview & images",
+    "Interactive spreadsheet grid with formulas, in-cell images & preview",
+    "Lightweight 16:9 slide decks with live preview & slide images",
+    "Interactive vector & image diagram canvas with clean SVG preview",
+    "Zero-JVM flat-table relational database with table & SQL preview",
+    "Mathematical formula & W3C MathML editor with typeset preview",
+    "Zero-JavaScript static HTML website builder with live page preview"
 };
 
 static const char *APP_DEF_EXT[APP_COUNT] = {
     "txt", "csv", "txt", "svg", "sql", "mml", "html"
 };
 
-static const char *APP_ACT_LABELS[APP_COUNT][3] = {
-    { "Word Count",        "Insert Heading",     "Export HTML"      },
-    { "Recalc Totals",     "Add Row",            "Export CSV"       },
-    { "Prev Slide",        "Next Slide",         "Add Slide"        },
-    { "+ Box",             "+ Circle",           "Export SVG"       },
-    { "Run Query/Summary", "Add Record",         "Export SQL"       },
-    { "+ Fraction",        "+ Integral",         "Export MathML"    },
-    { "+ Section",         "Preview in Browser", "Export HTML"      }
+static const char *APP_ACT_LABELS[APP_COUNT][IDC_ACT_COUNT] = {
+    { "Saved Preview", "+ Heading",    "Insert Image", "+ Table",      "Word Count",  "Export HTML"   },
+    { "Saved Preview", "Insert Image", "Clear Image",  "Bold",         "$ / % Format","Export HTML"   },
+    { "Saved Preview", "Prev Slide",   "Next Slide",   "+ Slide",      "Insert Image","Export HTML"   },
+    { "Saved Preview", "+ Box",        "+ Circle",     "+ Diamond",    "Insert Image","Export SVG"    },
+    { "Saved Preview", "SQL / Table",  "+ Record",     "Query Info",   "Export SQL",  "Export CSV"    },
+    { "Saved Preview", "+ Fraction",   "+ Integral",   "+ Sqrt",       "Clear",       "Export MathML" },
+    { "Saved Preview", "+ Section",    "Insert Image", "Open Browser", "Export HTML", "Reset Page"    }
 };
 
 static const char *APP_INI_KEYS[APP_COUNT] = {
     "Folio", "Tally", "Lantern", "Sketch", "Ledger", "Sigma", "Loom"
 };
-
-typedef struct {
-    int  kind; /* 0 = rect, 1 = ellipse */
-    int  x, y, w, h;
-    char label[48];
-} SketchShape;
-
-#define MAX_SHAPES 96
 
 /* Open tab list: tab 0 is always APP_HOME (pinned Main Menu) */
 static int            g_tabs[MAX_OPEN_TABS];
@@ -854,15 +2599,22 @@ static PieceTable     g_doc;
 static ImageTileCache g_img_cache;
 static char          *g_app_buffers[APP_COUNT] = {0};
 static char           g_app_paths[APP_COUNT][MAX_PATH];
-static SketchShape    g_shapes[MAX_SHAPES];
+static int            g_preview_full[APP_COUNT] = {0};
+static int            g_ledger_show_sql = 0;
+static TallySheet     g_tally;
+static NativeSketchShape g_shapes[MAX_SKETCH_SHAPES];
 static int            g_shape_count = 0;
+static int            g_shape_sel = -1;
 static int            g_sketch_inited = 0;
 static int            g_slide_index = 0;
 
 static HWND           g_main_hwnd = NULL;
 static HWND           g_tabbar = NULL;
 static HWND           g_home_wnd = NULL;
-static HWND           g_act_btns[3];
+static HWND           g_act_btns[IDC_ACT_COUNT];
+static HWND           g_tally_ref = NULL;
+static HWND           g_tally_fx = NULL;
+static HWND           g_tally_apply = NULL;
 static HWND           g_edit = NULL;
 static HWND           g_canvas = NULL;
 static HWND           g_status = NULL;
@@ -895,33 +2647,37 @@ static char *dup_str(const char *s) {
 /* Lazy per-app initialization: only allocates memory when a user actually opens that app tab */
 static void ensure_app_buffer_loaded(CrummyAppId app) {
     if (app < 0 || app >= APP_COUNT) return;
+    if (app == APP_TALLY && !g_tally.inited) {
+        tally_init_sample(&g_tally);
+    }
     if (app == APP_SKETCH && !g_sketch_inited) {
         g_sketch_inited = 1;
         g_shape_count = 3;
-        g_shapes[0] = (SketchShape){ 0, 28,  28, 150, 72, "CrummyOffice Core" };
-        g_shapes[1] = (SketchShape){ 1, 220, 42, 130, 68, "2 MB RAM Cap" };
-        g_shapes[2] = (SketchShape){ 0, 110, 145, 190, 66, "Win95 -> Win11 GDI" };
+        g_shapes[0] = (NativeSketchShape){ 0, 28,  28, 150, 72, "CrummyOffice Core", -1 };
+        g_shapes[1] = (NativeSketchShape){ 1, 220, 42, 130, 68, "2 MB RAM Cap", -1 };
+        g_shapes[2] = (NativeSketchShape){ 2, 110, 145, 190, 66, "Win95 -> Win11 GDI", -1 };
     }
     if (g_app_buffers[app]) return;
 
     switch (app) {
         case APP_FOLIO:
             g_app_buffers[app] = dup_str(
-                "# CrummyOffice Folio - Ultra-Lightweight Word Processor\\r\\n"
-                "=======================================================\\r\\n\\r\\n"
-                "Welcome to Folio, running natively on Win32 with a Piece Table text buffer.\\r\\n"
-                "Your Main Menu tab stays open at the left so you can launch any other app tab anytime.\\r\\n"
+                "# CrummyOffice Folio - Word Processor\\r\\n\\r\\n"
+                "Welcome to Folio, modeled after your Folio split-pane editor.\\r\\n"
+                "The right pane shows your live saved-document paper layout as you type.\\r\\n\\r\\n"
+                "## Key Capabilities\\r\\n"
+                "- Click 'Insert Image' to embed a PNG, JPG, or BMP figure directly into the page\\r\\n"
+                "- Click 'Saved Preview' to view full-width saved output cleanly\\r\\n"
+                "- Click 'Export HTML' to save a styled document ready to print or share\\r\\n\\r\\n"
+                "> Zero bloat: runs natively on Win32 with your Main Menu tab pinned open.\\r\\n"
             );
             break;
-        case APP_TALLY:
-            g_app_buffers[app] = dup_str(
-                "Item,Category,Qty,UnitPrice\\r\\n"
-                "Notebook,Supplies,4,3.50\\r\\n"
-                "Floppy Disks,Media,10,1.25\\r\\n"
-                "Printer Paper,Supplies,2,8.99\\r\\n"
-                "Cookie Crumbs,Snacks,6,2.00\\r\\n"
-            );
+        case APP_TALLY: {
+            char tmp[8192];
+            tally_to_csv(&g_tally, tmp, sizeof(tmp));
+            g_app_buffers[app] = dup_str(tmp);
             break;
+        }
         case APP_LANTERN:
             g_app_buffers[app] = dup_str(
                 "CrummyOffice Lantern\\r\\n"
@@ -1019,9 +2775,56 @@ static void load_app_config_from_ini(void) {
     if (!any_enabled) g_app_enabled[APP_FOLIO] = 1;
 }
 
+static void update_title_and_status(HWND hwnd, const char *note);
+
+static void sync_tally_formula_bar(void) {
+    if (!g_tally.inited) tally_init_sample(&g_tally);
+    if (g_tally_ref) {
+        char ref[16];
+        wsprintfA(ref, " %c%d", (char)('A' + g_tally.sel_col), g_tally.sel_row + 1);
+        SetWindowTextA(g_tally_ref, ref);
+    }
+    if (g_tally_fx) {
+        const TallyCell *cell = &g_tally.cells[g_tally.sel_row][g_tally.sel_col];
+        if (cell->img_slot >= 0 && crummy_img_path(cell->img_slot)) {
+            char desc[MAX_PATH + 16];
+            wsprintfA(desc, "[Image] %s", crummy_img_path(cell->img_slot));
+            SetWindowTextA(g_tally_fx, desc);
+        } else {
+            SetWindowTextA(g_tally_fx, cell->raw);
+        }
+    }
+}
+
+static void commit_tally_formula_bar(HWND hwnd, int move_down) {
+    if (!g_tally_fx || !g_tally.inited) return;
+    char buf[96];
+    GetWindowTextA(g_tally_fx, buf, (int)sizeof(buf));
+    if (strncmp(buf, "[Image] ", 8) != 0) {
+        lstrcpynA(g_tally.cells[g_tally.sel_row][g_tally.sel_col].raw, buf, 96);
+        if (buf[0]) g_tally.cells[g_tally.sel_row][g_tally.sel_col].img_slot = -1;
+    }
+    if (move_down && g_tally.sel_row + 1 < TALLY_ROWS) {
+        g_tally.sel_row++;
+        sync_tally_formula_bar();
+    }
+    if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+    update_title_and_status(hwnd, "Updated cell");
+}
+
 static void sync_editor_to_active_buffer(void) {
     CrummyAppId app = active_app_id();
-    if (app < 0 || app >= APP_COUNT || !g_edit) return;
+    if (app < 0 || app >= APP_COUNT) return;
+    if (app == APP_TALLY) {
+        char tmp[16384];
+        int n = tally_to_csv(&g_tally, tmp, sizeof(tmp));
+        if (g_app_buffers[app]) free(g_app_buffers[app]);
+        g_app_buffers[app] = dup_str(tmp);
+        pt_free(&g_doc);
+        pt_init(&g_doc, g_app_buffers[app], (size_t)n);
+        return;
+    }
+    if (!g_edit) return;
     int len = GetWindowTextLengthA(g_edit);
     char *buf = (char *)malloc((size_t)len + 1);
     if (!buf) return;
@@ -1039,10 +2842,13 @@ static void sync_active_buffer_to_editor(void) {
         return;
     }
     ensure_app_buffer_loaded(app);
+    if (app == APP_TALLY) {
+        sync_tally_formula_bar();
+    }
     const char *text = g_app_buffers[app] ? g_app_buffers[app] : "";
     pt_free(&g_doc);
     pt_init(&g_doc, text, (size_t)lstrlenA(text));
-    if (g_edit) SetWindowTextA(g_edit, text);
+    if (g_edit && app != APP_TALLY) SetWindowTextA(g_edit, text);
 }
 
 static void update_title_and_status(HWND hwnd, const char *note) {
@@ -1054,11 +2860,20 @@ static void update_title_and_status(HWND hwnd, const char *note) {
         lstrcpynA(title, "CrummyOffice - Main Menu (Ultra-Lightweight Win32 Suite)", (int)sizeof(title));
         wsprintfA(status, " Main Menu  |  %d open tab%s  |  %s  |  GPL 3.0",
             g_tab_count, g_tab_count == 1 ? "" : "s", note ? note : "Click any app link to open in a new tab");
+    } else if (app == APP_TALLY) {
+        const char *path = g_app_paths[app][0] ? g_app_paths[app] : "Untitled";
+        wsprintfA(title, "%s - CrummyOffice Tally (Spreadsheets)", path);
+        wsprintfA(status, " Tally  |  Cell %c%d  |  %s  |  %d tab%s open  |  %s",
+            (char)('A' + g_tally.sel_col), g_tally.sel_row + 1,
+            g_preview_full[APP_TALLY] ? "Saved Preview" : "Interactive Grid",
+            g_tab_count, g_tab_count == 1 ? "" : "s",
+            note ? note : "Click a cell or Insert Image");
     } else {
         const char *path = g_app_paths[app][0] ? g_app_paths[app] : "Untitled";
         wsprintfA(title, "%s - CrummyOffice %s (%s)", path, APP_NAMES[app], APP_SUBTITLES[app]);
-        wsprintfA(status, " %s (%s)  |  %lu bytes  |  %d tab%s open  |  %s",
+        wsprintfA(status, " %s (%s)  |  %s  |  %lu bytes  |  %d tab%s open  |  %s",
             APP_NAMES[app], APP_SUBTITLES[app],
+            g_preview_full[app] ? "Full Saved Preview" : "Split Editor + Live Preview",
             (unsigned long)pt_total_bytes(&g_doc),
             g_tab_count, g_tab_count == 1 ? "" : "s",
             note ? note : "Ready");
@@ -1068,7 +2883,7 @@ static void update_title_and_status(HWND hwnd, const char *note) {
 }
 
 static int app_uses_canvas(CrummyAppId app) {
-    return (app == APP_LANTERN || app == APP_SKETCH || app == APP_SIGMA);
+    return (app >= 0 && app < APP_COUNT);
 }
 
 static void layout_children(HWND hwnd) {
@@ -1078,6 +2893,7 @@ static void layout_children(HWND hwnd) {
     int h = rc.bottom;
     int tab_h = 30;
     int act_h = 28;
+    int fx_h = 26;
     int status_h = 22;
     CrummyAppId app = active_app_id();
 
@@ -1087,9 +2903,12 @@ static void layout_children(HWND hwnd) {
     }
 
     if (app == APP_HOME) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < IDC_ACT_COUNT; i++) {
             if (g_act_btns[i]) ShowWindow(g_act_btns[i], SW_HIDE);
         }
+        if (g_tally_ref) ShowWindow(g_tally_ref, SW_HIDE);
+        if (g_tally_fx) ShowWindow(g_tally_fx, SW_HIDE);
+        if (g_tally_apply) ShowWindow(g_tally_apply, SW_HIDE);
         if (g_edit) ShowWindow(g_edit, SW_HIDE);
         if (g_canvas) ShowWindow(g_canvas, SW_HIDE);
         if (g_home_wnd) {
@@ -1101,35 +2920,77 @@ static void layout_children(HWND hwnd) {
         }
     } else {
         if (g_home_wnd) ShowWindow(g_home_wnd, SW_HIDE);
-        int top_y = tab_h + act_h + 4;
-        int body_h = h - top_y - status_h;
-        if (body_h < 40) body_h = 40;
 
-        int act_w = 148;
-        for (int i = 0; i < 3; i++) {
+        int gap = 4;
+        int avail_w = w - 12 - gap * (IDC_ACT_COUNT - 1);
+        int act_w = avail_w / IDC_ACT_COUNT;
+        if (act_w > 132) act_w = 132;
+        if (act_w < 68) act_w = 68;
+        for (int i = 0; i < IDC_ACT_COUNT; i++) {
             if (g_act_btns[i]) {
-                SetWindowTextA(g_act_btns[i], APP_ACT_LABELS[app][i]);
+                const char *lbl = APP_ACT_LABELS[app][i];
+                if (i == 0 && g_preview_full[app]) lbl = "Edit Mode";
+                SetWindowTextA(g_act_btns[i], lbl);
                 ShowWindow(g_act_btns[i], SW_SHOW);
-                MoveWindow(g_act_btns[i], 6 + i * (act_w + 6), tab_h + 3, act_w, act_h - 4, TRUE);
+                MoveWindow(g_act_btns[i], 6 + i * (act_w + gap), tab_h + 3, act_w, act_h - 4, TRUE);
             }
         }
 
-        if (app_uses_canvas(app)) {
-            int split = (app == APP_SKETCH) ? (w / 3) : (w / 2);
-            if (g_edit) {
-                ShowWindow(g_edit, SW_SHOW);
-                MoveWindow(g_edit, 0, top_y, split - 2, body_h, TRUE);
+        int top_y = tab_h + act_h + 4;
+        if (app == APP_TALLY) {
+            if (!g_preview_full[APP_TALLY]) {
+                if (g_tally_ref) {
+                    ShowWindow(g_tally_ref, SW_SHOW);
+                    MoveWindow(g_tally_ref, 6, top_y, 56, fx_h - 2, TRUE);
+                }
+                if (g_tally_fx) {
+                    ShowWindow(g_tally_fx, SW_SHOW);
+                    MoveWindow(g_tally_fx, 66, top_y, w - 140, fx_h - 2, TRUE);
+                }
+                if (g_tally_apply) {
+                    ShowWindow(g_tally_apply, SW_SHOW);
+                    MoveWindow(g_tally_apply, w - 68, top_y, 62, fx_h - 2, TRUE);
+                }
+                top_y += fx_h + 2;
+            } else {
+                if (g_tally_ref) ShowWindow(g_tally_ref, SW_HIDE);
+                if (g_tally_fx) ShowWindow(g_tally_fx, SW_HIDE);
+                if (g_tally_apply) ShowWindow(g_tally_apply, SW_HIDE);
             }
+            if (g_edit) ShowWindow(g_edit, SW_HIDE);
+            int body_h = h - top_y - status_h;
+            if (body_h < 40) body_h = 40;
             if (g_canvas) {
                 ShowWindow(g_canvas, SW_SHOW);
-                MoveWindow(g_canvas, split + 2, top_y, w - split - 2, body_h, TRUE);
-                InvalidateRect(g_canvas, NULL, TRUE);
+                MoveWindow(g_canvas, 0, top_y, w, body_h, TRUE);
+                InvalidateRect(g_canvas, NULL, FALSE);
             }
         } else {
-            if (g_canvas) ShowWindow(g_canvas, SW_HIDE);
-            if (g_edit) {
-                ShowWindow(g_edit, SW_SHOW);
-                MoveWindow(g_edit, 0, top_y, w, body_h, TRUE);
+            if (g_tally_ref) ShowWindow(g_tally_ref, SW_HIDE);
+            if (g_tally_fx) ShowWindow(g_tally_fx, SW_HIDE);
+            if (g_tally_apply) ShowWindow(g_tally_apply, SW_HIDE);
+
+            int body_h = h - top_y - status_h;
+            if (body_h < 40) body_h = 40;
+
+            if (g_preview_full[app]) {
+                if (g_edit) ShowWindow(g_edit, SW_HIDE);
+                if (g_canvas) {
+                    ShowWindow(g_canvas, SW_SHOW);
+                    MoveWindow(g_canvas, 0, top_y, w, body_h, TRUE);
+                    InvalidateRect(g_canvas, NULL, FALSE);
+                }
+            } else {
+                int split = (app == APP_SKETCH) ? (w / 3) : (w / 2);
+                if (g_edit) {
+                    ShowWindow(g_edit, SW_SHOW);
+                    MoveWindow(g_edit, 0, top_y, split - 2, body_h, TRUE);
+                }
+                if (g_canvas) {
+                    ShowWindow(g_canvas, SW_SHOW);
+                    MoveWindow(g_canvas, split + 2, top_y, w - split - 2, body_h, TRUE);
+                    InvalidateRect(g_canvas, NULL, FALSE);
+                }
             }
         }
     }
@@ -1149,7 +3010,9 @@ static void select_tab_index(HWND hwnd, int tab_idx, const char *note) {
     sync_active_buffer_to_editor();
     layout_children(hwnd);
     update_title_and_status(hwnd, note);
-    if (active_app_id() != APP_HOME && g_edit) SetFocus(g_edit);
+    CrummyAppId app = active_app_id();
+    if (app == APP_TALLY && g_tally_fx && !g_preview_full[APP_TALLY]) SetFocus(g_tally_fx);
+    else if (app != APP_HOME && g_edit && !g_preview_full[app]) SetFocus(g_edit);
 }
 
 static void open_or_focus_app_tab(HWND hwnd, CrummyAppId app) {
@@ -1701,28 +3564,17 @@ static int write_text_file(const char *path, const char *data, size_t len) {
     return (written == (DWORD)len);
 }
 
-static int build_sketch_svg(char *out, size_t cap) {
-    size_t pos = 0;
-    pos += (size_t)sprintf(out + pos,
-        "<svg xmlns=\\"http://www.w3.org/2000/svg\\" width=\\"640\\" height=\\"420\\" viewBox=\\"0 0 640 420\\">\\n"
-        "  <rect width=\\"100%%\\" height=\\"100%%\\" fill=\\"#f8fafc\\"/>\\n");
-    for (int i = 0; i < g_shape_count && pos + 256 < cap; i++) {
-        SketchShape *s = &g_shapes[i];
-        if (s->kind == 0) {
-            pos += (size_t)sprintf(out + pos,
-                "  <rect x=\\"%d\\" y=\\"%d\\" width=\\"%d\\" height=\\"%d\\" rx=\\"6\\" fill=\\"#dbeafe\\" stroke=\\"#1d4ed8\\" stroke-width=\\"2\\"/>\\n",
-                s->x, s->y, s->w, s->h);
-        } else {
-            pos += (size_t)sprintf(out + pos,
-                "  <ellipse cx=\\"%d\\" cy=\\"%d\\" rx=\\"%d\\" ry=\\"%d\\" fill=\\"#fef3c7\\" stroke=\\"#b45309\\" stroke-width=\\"2\\"/>\\n",
-                s->x + s->w / 2, s->y + s->h / 2, s->w / 2, s->h / 2);
-        }
-        pos += (size_t)sprintf(out + pos,
-            "  <text x=\\"%d\\" y=\\"%d\\" text-anchor=\\"middle\\" font-family=\\"sans-serif\\" font-size=\\"13\\" fill=\\"#0f172a\\">%s</text>\\n",
-            s->x + s->w / 2, s->y + s->h / 2 + 4, s->label);
-    }
-    pos += (size_t)sprintf(out + pos, "</svg>\\n");
-    return (int)pos;
+static int prompt_pick_image_file(HWND hwnd, char *out_path, size_t cap) {
+    out_path[0] = '\\0';
+    OPENFILENAMEA ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner   = hwnd;
+    ofn.lpstrFilter = "Images (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif)\\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif\\0All Files (*.*)\\0*.*\\0";
+    ofn.lpstrFile   = out_path;
+    ofn.nMaxFile    = (DWORD)cap;
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+    return GetOpenFileNameA(&ofn) ? 1 : 0;
 }
 
 static void export_special_file(HWND hwnd, const char *def_ext, const char *filter, const char *content, size_t len) {
@@ -1752,10 +3604,37 @@ static void handle_app_action(HWND hwnd, int action_idx) {
     CrummyAppId app = active_app_id();
     if (app < 0 || app >= APP_COUNT) return;
     sync_editor_to_active_buffer();
+
+    /* Action 0 on EVERY app toggles Full Saved Document Preview! */
+    if (action_idx == 0) {
+        g_preview_full[app] = !g_preview_full[app];
+        layout_children(hwnd);
+        update_title_and_status(hwnd, g_preview_full[app] ? "Viewing Saved Document Preview" : "Returned to Edit Mode");
+        return;
+    }
+
     const char *text = g_app_buffers[app] ? g_app_buffers[app] : "";
 
     if (app == APP_FOLIO) {
-        if (action_idx == 0) {
+        if (action_idx == 1) {
+            SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"\\r\\n## New Section Heading\\r\\n");
+            sync_editor_to_active_buffer();
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 2) {
+            char img[MAX_PATH];
+            if (prompt_pick_image_file(hwnd, img, MAX_PATH)) {
+                char tag[MAX_PATH + 48];
+                wsprintfA(tag, "\\r\\n![Inserted Figure](%s)\\r\\n", img);
+                SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)tag);
+                sync_editor_to_active_buffer();
+                if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+                update_title_and_status(hwnd, "Inserted image into Folio page");
+            }
+        } else if (action_idx == 3) {
+            SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"\\r\\n| Column A | Column B | Column C |\\r\\n| --- | --- | --- |\\r\\n| Value 1 | Value 2 | Value 3 |\\r\\n");
+            sync_editor_to_active_buffer();
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 4) {
             int words = 0, in_w = 0, lines = 1;
             for (const char *p = text; *p; p++) {
                 if (*p == '\\n') lines++;
@@ -1766,146 +3645,166 @@ static void handle_app_action(HWND hwnd, int action_idx) {
             wsprintfA(msg, "Folio Document Statistics:\\r\\nWords: %d\\r\\nLines: %d\\r\\nBytes: %lu",
                 words, lines, (unsigned long)lstrlenA(text));
             MessageBoxA(hwnd, msg, "Folio Word Count", MB_OK | MB_ICONINFORMATION);
-        } else if (action_idx == 1) {
-            SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"\\r\\n## New Section Heading\\r\\n");
-            sync_editor_to_active_buffer();
-        } else if (action_idx == 2) {
-            size_t cap = (size_t)lstrlenA(text) + 512;
+        } else if (action_idx == 5) {
+            size_t cap = (size_t)lstrlenA(text) * 2 + 4096;
             char *html = (char *)malloc(cap);
             if (html) {
-                int n = sprintf(html,
-                    "<!DOCTYPE html><html><head><meta charset=\\"utf-8\\"><title>Folio Document</title>"
-                    "<style>body{font-family:Georgia,serif;max-width:720px;margin:2rem auto;white-space:pre-wrap;line-height:1.6}</style>"
-                    "</head><body>%s</body></html>", text);
+                int n = folio_to_html(text, html, cap);
                 export_special_file(hwnd, "html", "HTML Document (*.html)\\0*.html\\0", html, (size_t)n);
                 free(html);
             }
         }
     } else if (app == APP_TALLY) {
-        if (action_idx == 0) {
-            double total = 0.0;
-            int rows = 0;
-            const char *p = text;
-            while (*p && *p != '\\n') p++;
-            if (*p == '\\n') p++;
-            while (*p) {
-                char line[512];
-                int li = 0;
-                while (*p && *p != '\\r' && *p != '\\n' && li < 510) line[li++] = *p++;
-                line[li] = '\\0';
-                while (*p == '\\r' || *p == '\\n') p++;
-                if (li == 0) continue;
-                double vals[8];
-                int vc = 0;
-                char *tok = line;
-                while (tok && *tok && vc < 8) {
-                    char *comma = strchr(tok, ',');
-                    if (comma) *comma = '\\0';
-                    char *endp = NULL;
-                    double v = strtod(tok, &endp);
-                    if (endp && endp != tok) vals[vc++] = v;
-                    tok = comma ? (comma + 1) : NULL;
+        TallyCell *cell = &g_tally.cells[g_tally.sel_row][g_tally.sel_col];
+        if (action_idx == 1) {
+            char img[MAX_PATH];
+            if (prompt_pick_image_file(hwnd, img, MAX_PATH)) {
+                int slot = crummy_img_load(img);
+                if (slot >= 0) {
+                    cell->img_slot = (short)slot;
+                    cell->raw[0] = '\\0';
+                    sync_tally_formula_bar();
+                    if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+                    update_title_and_status(hwnd, "Embedded image into spreadsheet cell");
+                } else {
+                    MessageBoxA(hwnd, "Could not decode image file. Try a PNG, JPG, GIF, or BMP file.", "Tally Image Insert", MB_ICONWARNING | MB_OK);
                 }
-                if (vc >= 2) { total += vals[0] * vals[1]; rows++; }
-                else if (vc == 1) { total += vals[0]; rows++; }
             }
-            char msg[256];
-            sprintf(msg, "Tally Recalculation Complete:\\r\\nPopulated Data Rows: %d\\r\\nComputed Total: %.2f\\r\\nAverage per Row: %.2f",
-                rows, total, rows ? (total / rows) : 0.0);
-            MessageBoxA(hwnd, msg, "Tally Formula Engine", MB_OK | MB_ICONINFORMATION);
-        } else if (action_idx == 1) {
-            SendMessageA(g_edit, EM_SETSEL, (WPARAM)-1, (LPARAM)-1);
-            SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"New Item,General,1,5.00\\r\\n");
-            sync_editor_to_active_buffer();
         } else if (action_idx == 2) {
-            export_special_file(hwnd, "csv", "CSV Spreadsheet (*.csv)\\0*.csv\\0", text, (size_t)lstrlenA(text));
+            cell->img_slot = -1;
+            sync_tally_formula_bar();
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+            update_title_and_status(hwnd, "Cleared image from cell");
+        } else if (action_idx == 3) {
+            cell->bold = cell->bold ? 0 : 1;
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+            update_title_and_status(hwnd, cell->bold ? "Cell Bold: ON" : "Cell Bold: OFF");
+        } else if (action_idx == 4) {
+            cell->fmt = (unsigned char)((cell->fmt + 1) % 3);
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+            update_title_and_status(hwnd, cell->fmt == 1 ? "Format: Currency ($)" : (cell->fmt == 2 ? "Format: Percent (%)" : "Format: General"));
+        } else if (action_idx == 5) {
+            char *html = (char *)malloc(65536);
+            if (html) {
+                int n = tally_to_html(&g_tally, html, 65536);
+                export_special_file(hwnd, "html", "Printable HTML Spreadsheet (*.html)\\0*.html\\0", html, (size_t)n);
+                free(html);
+            }
         }
     } else if (app == APP_LANTERN) {
-        if (action_idx == 0) {
+        if (action_idx == 1) {
             if (g_slide_index > 0) g_slide_index--;
-            InvalidateRect(g_canvas, NULL, TRUE);
-        } else if (action_idx == 1) {
-            g_slide_index++;
-            InvalidateRect(g_canvas, NULL, TRUE);
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
         } else if (action_idx == 2) {
+            g_slide_index++;
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 3) {
             SendMessageA(g_edit, EM_SETSEL, (WPARAM)-1, (LPARAM)-1);
             SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"\\r\\n---\\r\\nNew Slide Title\\r\\n- Key point 1\\r\\n- Key point 2\\r\\n");
             sync_editor_to_active_buffer();
-            InvalidateRect(g_canvas, NULL, TRUE);
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 4) {
+            char img[MAX_PATH];
+            if (prompt_pick_image_file(hwnd, img, MAX_PATH)) {
+                char tag[MAX_PATH + 48];
+                wsprintfA(tag, "\\r\\n![Slide Figure](%s)\\r\\n", img);
+                SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)tag);
+                sync_editor_to_active_buffer();
+                if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+                update_title_and_status(hwnd, "Inserted image into slide");
+            }
+        } else if (action_idx == 5) {
+            char *html = (char *)malloc(65536);
+            if (html) {
+                int n = lantern_to_html(text, html, 65536);
+                export_special_file(hwnd, "html", "Lantern HTML Handout (*.html)\\0*.html\\0", html, (size_t)n);
+                free(html);
+            }
         }
     } else if (app == APP_SKETCH) {
-        if (action_idx == 0 && g_shape_count < MAX_SHAPES) {
+        if (action_idx >= 1 && action_idx <= 3 && g_shape_count < MAX_SKETCH_SHAPES) {
             int n = g_shape_count++;
-            g_shapes[n].kind = 0;
-            g_shapes[n].x = 30 + (n * 26) % 240;
-            g_shapes[n].y = 30 + (n * 34) % 220;
+            g_shapes[n].kind = action_idx - 1;
+            g_shapes[n].x = 30 + (n * 28) % 260;
+            g_shapes[n].y = 30 + (n * 32) % 210;
             g_shapes[n].w = 136;
-            g_shapes[n].h = 62;
-            wsprintfA(g_shapes[n].label, "Box %d", n + 1);
-            InvalidateRect(g_canvas, NULL, TRUE);
-            update_title_and_status(hwnd, "Added vector box");
-        } else if (action_idx == 1 && g_shape_count < MAX_SHAPES) {
-            int n = g_shape_count++;
-            g_shapes[n].kind = 1;
-            g_shapes[n].x = 50 + (n * 30) % 240;
-            g_shapes[n].y = 40 + (n * 28) % 220;
-            g_shapes[n].w = 124;
-            g_shapes[n].h = 68;
-            wsprintfA(g_shapes[n].label, "Node %d", n + 1);
-            InvalidateRect(g_canvas, NULL, TRUE);
-            update_title_and_status(hwnd, "Added vector circle");
-        } else if (action_idx == 2) {
-            char *svg = (char *)malloc(32768);
+            g_shapes[n].h = 64;
+            g_shapes[n].img_slot = -1;
+            wsprintfA(g_shapes[n].label, "%s %d", action_idx == 1 ? "Box" : (action_idx == 2 ? "Node" : "Decision"), n + 1);
+            g_shape_sel = n;
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+            update_title_and_status(hwnd, "Added vector shape");
+        } else if (action_idx == 4 && g_shape_count < MAX_SKETCH_SHAPES) {
+            char img[MAX_PATH];
+            if (prompt_pick_image_file(hwnd, img, MAX_PATH)) {
+                int slot = crummy_img_load(img);
+                if (slot >= 0) {
+                    int n = g_shape_count++;
+                    g_shapes[n].kind = 3;
+                    g_shapes[n].x = 40 + (n * 24) % 200;
+                    g_shapes[n].y = 40 + (n * 24) % 160;
+                    g_shapes[n].w = 180;
+                    g_shapes[n].h = 120;
+                    g_shapes[n].img_slot = (short)slot;
+                    lstrcpynA(g_shapes[n].label, "Image", 48);
+                    g_shape_sel = n;
+                    if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+                    update_title_and_status(hwnd, "Placed image onto Sketch canvas");
+                }
+            }
+        } else if (action_idx == 5) {
+            char *svg = (char *)malloc(65536);
             if (svg) {
-                int len = build_sketch_svg(svg, 32768);
+                int len = sketch_to_svg(g_shapes, g_shape_count, svg, 65536);
                 export_special_file(hwnd, "svg", "Scalable Vector Graphics (*.svg)\\0*.svg\\0", svg, (size_t)len);
                 free(svg);
             }
         }
     } else if (app == APP_LEDGER) {
-        if (action_idx == 0) {
+        if (action_idx == 1) {
+            g_ledger_show_sql = !g_ledger_show_sql;
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+            update_title_and_status(hwnd, g_ledger_show_sql ? "Previewing Saved .SQL Script" : "Previewing Formatted Table Report");
+        } else if (action_idx == 2) {
+            SendMessageA(g_edit, EM_SETSEL, (WPARAM)-1, (LPARAM)-1);
+            SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"8,New Entry,Custom,Active\\r\\n");
+            sync_editor_to_active_buffer();
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 3) {
             int rows = 0;
             for (const char *p = text; *p; p++) if (*p == '\\n') rows++;
             char msg[192];
             wsprintfA(msg, "Ledger Zero-JVM Database Summary:\\r\\nTable: records\\r\\nEstimated Rows: %d\\r\\nStorage Mode: Flat CSV/SQL (Zero Java Heap)",
                 rows > 0 ? rows - 1 : 0);
             MessageBoxA(hwnd, msg, "Ledger Query Summary", MB_OK | MB_ICONINFORMATION);
-        } else if (action_idx == 1) {
-            SendMessageA(g_edit, EM_SETSEL, (WPARAM)-1, (LPARAM)-1);
-            SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"8,New Entry,Custom,Active\\r\\n");
-            sync_editor_to_active_buffer();
-        } else if (action_idx == 2) {
-            char *sql = (char *)malloc(32768);
+        } else if (action_idx == 4) {
+            char *sql = (char *)malloc(65536);
             if (sql) {
-                size_t pos = 0;
-                pos += (size_t)sprintf(sql + pos,
-                    "-- CrummyOffice Ledger SQL Export\\r\\n"
-                    "CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, col1 TEXT, col2 TEXT, col3 TEXT);\\r\\n");
-                const char *p = text;
-                while (*p && *p != '\\n') p++;
-                if (*p == '\\n') p++;
-                while (*p && pos + 256 < 32768) {
-                    char line[256];
-                    int li = 0;
-                    while (*p && *p != '\\r' && *p != '\\n' && li < 254) line[li++] = *p++;
-                    line[li] = '\\0';
-                    while (*p == '\\r' || *p == '\\n') p++;
-                    if (li > 0) pos += (size_t)sprintf(sql + pos, "-- Row: %s\\r\\n", line);
-                }
-                export_special_file(hwnd, "sql", "SQL Script (*.sql)\\0*.sql\\0", sql, pos);
+                int len = ledger_to_sql(text, sql, 65536);
+                export_special_file(hwnd, "sql", "SQL Script (*.sql)\\0*.sql\\0", sql, (size_t)len);
                 free(sql);
             }
+        } else if (action_idx == 5) {
+            export_special_file(hwnd, "csv", "CSV Table (*.csv)\\0*.csv\\0", text, (size_t)lstrlenA(text));
         }
     } else if (app == APP_SIGMA) {
-        if (action_idx == 0) {
+        if (action_idx == 1) {
             SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"\\r\\nfrac(a + b, c + d)");
             sync_editor_to_active_buffer();
-            InvalidateRect(g_canvas, NULL, TRUE);
-        } else if (action_idx == 1) {
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 2) {
             SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"\\r\\nintegral(a..b) f(x) dx");
             sync_editor_to_active_buffer();
-            InvalidateRect(g_canvas, NULL, TRUE);
-        } else if (action_idx == 2) {
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 3) {
+            SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)"\\r\\nsqrt(x^2 + y^2)");
+            sync_editor_to_active_buffer();
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 4) {
+            SetWindowTextA(g_edit, "");
+            sync_editor_to_active_buffer();
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 5) {
             size_t cap = (size_t)lstrlenA(text) + 512;
             char *mml = (char *)malloc(cap);
             if (mml) {
@@ -1919,11 +3818,22 @@ static void handle_app_action(HWND hwnd, int action_idx) {
             }
         }
     } else if (app == APP_LOOM) {
-        if (action_idx == 0) {
+        if (action_idx == 1) {
             SendMessageA(g_edit, EM_REPLACESEL, TRUE,
                 (LPARAM)"\\r\\n  <section><h2>New Section</h2><p>Zero-JS static content block.</p></section>\\r\\n");
             sync_editor_to_active_buffer();
-        } else if (action_idx == 1) {
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        } else if (action_idx == 2) {
+            char img[MAX_PATH];
+            if (prompt_pick_image_file(hwnd, img, MAX_PATH)) {
+                char tag[MAX_PATH + 64];
+                wsprintfA(tag, "\\r\\n  <img src=\\"file:///%s\\" alt=\\"Site Photo\\"/>\\r\\n", img);
+                SendMessageA(g_edit, EM_REPLACESEL, TRUE, (LPARAM)tag);
+                sync_editor_to_active_buffer();
+                if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+                update_title_and_status(hwnd, "Inserted image into HTML page");
+            }
+        } else if (action_idx == 3) {
             char tmp_dir[MAX_PATH], tmp_html[MAX_PATH];
             GetTempPathA(MAX_PATH, tmp_dir);
             wsprintfA(tmp_html, "%scrummyoffice_loom_preview.html", tmp_dir);
@@ -1931,145 +3841,97 @@ static void handle_app_action(HWND hwnd, int action_idx) {
                 ShellExecuteA(hwnd, "open", tmp_html, NULL, NULL, SW_SHOWNORMAL);
                 update_title_and_status(hwnd, "Opened live HTML preview in browser");
             }
-        } else if (action_idx == 2) {
+        } else if (action_idx == 4) {
             export_special_file(hwnd, "html", "Static HTML Website (*.html)\\0*.html\\0", text, (size_t)lstrlenA(text));
+        } else if (action_idx == 5) {
+            if (g_app_buffers[APP_LOOM]) { free(g_app_buffers[APP_LOOM]); g_app_buffers[APP_LOOM] = NULL; }
+            sync_active_buffer_to_editor();
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
         }
     }
-}
-
-static void paint_lantern_slide(HDC hdc, RECT rc) {
-    HBRUSH bg = CreateSolidBrush(RGB(15, 23, 42));
-    FillRect(hdc, &rc, bg);
-    DeleteObject(bg);
-
-    RECT card = { rc.left + 20, rc.top + 24, rc.right - 20, rc.bottom - 36 };
-    HBRUSH white = CreateSolidBrush(RGB(255, 255, 255));
-    FillRect(hdc, &card, white);
-    DeleteObject(white);
-
-    const char *src = g_app_buffers[APP_LANTERN] ? g_app_buffers[APP_LANTERN] : "";
-    int slide_count = 1;
-    for (const char *p = src; *p; p++) {
-        if (p[0] == '-' && p[1] == '-' && p[2] == '-') slide_count++;
-    }
-    if (g_slide_index >= slide_count) g_slide_index = slide_count - 1;
-    if (g_slide_index < 0) g_slide_index = 0;
-
-    int cur = 0;
-    const char *start = src;
-    const char *end = src + lstrlenA(src);
-    for (const char *p = src; *p; p++) {
-        if (p[0] == '-' && p[1] == '-' && p[2] == '-') {
-            if (cur == g_slide_index) { end = p; break; }
-            cur++;
-            p += 3;
-            while (*p == '\\r' || *p == '\\n') p++;
-            start = p;
-        }
-    }
-
-    char slide_buf[2048];
-    size_t slen = (size_t)(end - start);
-    if (slen >= sizeof(slide_buf)) slen = sizeof(slide_buf) - 1;
-    memcpy(slide_buf, start, slen);
-    slide_buf[slen] = '\\0';
-
-    RECT text_rc = { card.left + 22, card.top + 22, card.right - 22, card.bottom - 22 };
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, RGB(15, 23, 42));
-    SelectObject(hdc, g_font_slide ? g_font_slide : g_font_bold);
-    DrawTextA(hdc, slide_buf, -1, &text_rc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
-
-    char footer[64];
-    wsprintfA(footer, "Lantern Slide %d of %d", g_slide_index + 1, slide_count);
-    RECT foot_rc = { rc.left + 20, rc.bottom - 28, rc.right - 20, rc.bottom - 6 };
-    SetTextColor(hdc, RGB(203, 213, 225));
-    SelectObject(hdc, g_font);
-    DrawTextA(hdc, footer, -1, &foot_rc, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
-}
-
-static void paint_sketch_canvas(HDC hdc, RECT rc) {
-    HBRUSH bg = CreateSolidBrush(RGB(248, 250, 252));
-    FillRect(hdc, &rc, bg);
-    DeleteObject(bg);
-
-    for (int y = 20; y < rc.bottom; y += 24) {
-        for (int x = 20; x < rc.right; x += 24) {
-            SetPixel(hdc, x, y, RGB(203, 213, 225));
-        }
-    }
-
-    SetBkMode(hdc, TRANSPARENT);
-    SelectObject(hdc, g_font_bold);
-
-    for (int i = 0; i < g_shape_count; i++) {
-        SketchShape *s = &g_shapes[i];
-        HPEN pen = CreatePen(PS_SOLID, 2, s->kind == 0 ? RGB(29, 78, 216) : RGB(180, 83, 9));
-        HBRUSH br = CreateSolidBrush(s->kind == 0 ? RGB(219, 234, 254) : RGB(254, 243, 199));
-        HPEN old_p = (HPEN)SelectObject(hdc, pen);
-        HBRUSH old_b = (HBRUSH)SelectObject(hdc, br);
-
-        if (s->kind == 0) {
-            RoundRect(hdc, s->x, s->y, s->x + s->w, s->y + s->h, 10, 10);
-        } else {
-            Ellipse(hdc, s->x, s->y, s->x + s->w, s->y + s->h);
-        }
-
-        RECT lbl = { s->x + 6, s->y + 6, s->x + s->w - 6, s->y + s->h - 6 };
-        SetTextColor(hdc, RGB(15, 23, 42));
-        DrawTextA(hdc, s->label, -1, &lbl, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-
-        SelectObject(hdc, old_p);
-        SelectObject(hdc, old_b);
-        DeleteObject(pen);
-        DeleteObject(br);
-    }
-}
-
-static void paint_sigma_preview(HDC hdc, RECT rc) {
-    HBRUSH bg = CreateSolidBrush(RGB(255, 255, 255));
-    FillRect(hdc, &rc, bg);
-    DeleteObject(bg);
-
-    RECT hdr = { rc.left + 18, rc.top + 14, rc.right - 18, rc.top + 36 };
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, RGB(100, 116, 139));
-    SelectObject(hdc, g_font_bold);
-    DrawTextA(hdc, "Sigma Live Math Preview", -1, &hdr, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
-
-    RECT body = { rc.left + 22, rc.top + 48, rc.right - 22, rc.bottom - 18 };
-    SetTextColor(hdc, RGB(15, 23, 42));
-    SelectObject(hdc, g_font_math ? g_font_math : g_font_slide);
-    const char *formula = g_app_buffers[APP_SIGMA] ? g_app_buffers[APP_SIGMA] : "";
-    DrawTextA(hdc, formula, -1, &body, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
 }
 
 static LRESULT CALLBACK CanvasWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-        case WM_LBUTTONDOWN:
-            if (active_app_id() == APP_SKETCH && g_shape_count < MAX_SHAPES) {
-                int x = (int)(short)LOWORD(lp);
-                int y = (int)(short)HIWORD(lp);
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_LBUTTONDOWN: {
+            CrummyAppId app = active_app_id();
+            int x = (int)(short)LOWORD(lp);
+            int y = (int)(short)HIWORD(lp);
+            if (app == APP_TALLY && !g_preview_full[APP_TALLY]) {
+                int r = 0, c = 0;
+                if (tally_hit_test(&g_tally, x, y, &r, &c)) {
+                    g_tally.sel_row = r;
+                    g_tally.sel_col = c;
+                    sync_tally_formula_bar();
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    if (g_main_hwnd) update_title_and_status(g_main_hwnd, "Selected cell");
+                }
+                SetFocus(hwnd);
+                return 0;
+            }
+            if (app == APP_SKETCH && !g_preview_full[APP_SKETCH] && g_shape_count < MAX_SKETCH_SHAPES) {
                 int n = g_shape_count++;
-                g_shapes[n].kind = n % 2;
+                g_shapes[n].kind = n % 3;
                 g_shapes[n].x = x > 60 ? x - 60 : 8;
                 g_shapes[n].y = y > 28 ? y - 28 : 8;
-                g_shapes[n].w = 120;
+                g_shapes[n].w = 124;
                 g_shapes[n].h = 56;
+                g_shapes[n].img_slot = -1;
                 wsprintfA(g_shapes[n].label, "Shape %d", n + 1);
-                InvalidateRect(hwnd, NULL, TRUE);
+                g_shape_sel = n;
+                InvalidateRect(hwnd, NULL, FALSE);
                 if (g_main_hwnd) update_title_and_status(g_main_hwnd, "Placed vector shape");
             }
             return 0;
+        }
+        case WM_LBUTTONDBLCLK:
+            if (active_app_id() == APP_TALLY && !g_preview_full[APP_TALLY] && g_tally_fx) {
+                SetFocus(g_tally_fx);
+                SendMessageA(g_tally_fx, EM_SETSEL, 0, -1);
+                return 0;
+            }
+            break;
+        case WM_KEYDOWN:
+            if (active_app_id() == APP_TALLY && !g_preview_full[APP_TALLY]) {
+                int moved = 0;
+                if (wp == VK_UP && g_tally.sel_row > 0) { g_tally.sel_row--; moved = 1; }
+                else if (wp == VK_DOWN && g_tally.sel_row + 1 < TALLY_ROWS) { g_tally.sel_row++; moved = 1; }
+                else if (wp == VK_LEFT && g_tally.sel_col > 0) { g_tally.sel_col--; moved = 1; }
+                else if (wp == VK_RIGHT && g_tally.sel_col + 1 < TALLY_COLS) { g_tally.sel_col++; moved = 1; }
+                else if (wp == VK_RETURN && g_tally_fx) { SetFocus(g_tally_fx); SendMessageA(g_tally_fx, EM_SETSEL, 0, -1); return 0; }
+                if (moved) {
+                    if (g_tally.sel_row < g_tally.scroll_row) g_tally.scroll_row = g_tally.sel_row;
+                    sync_tally_formula_bar();
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    if (g_main_hwnd) update_title_and_status(g_main_hwnd, "Moved selection");
+                    return 0;
+                }
+            }
+            break;
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
             RECT rc;
             GetClientRect(hwnd, &rc);
             CrummyAppId app = active_app_id();
-            if (app == APP_LANTERN) paint_lantern_slide(hdc, rc);
-            else if (app == APP_SKETCH) paint_sketch_canvas(hdc, rc);
-            else paint_sigma_preview(hdc, rc);
+            const char *txt = (app >= 0 && app < APP_COUNT && g_app_buffers[app]) ? g_app_buffers[app] : "";
+            if (app == APP_FOLIO) {
+                folio_paint_preview(hdc, rc, txt, g_font, g_font_bold, g_font_title, g_font_small);
+            } else if (app == APP_TALLY) {
+                tally_paint(hdc, rc, &g_tally, g_preview_full[APP_TALLY], g_font, g_font_bold, g_font_small);
+            } else if (app == APP_LANTERN) {
+                lantern_paint_slide(hdc, rc, txt, &g_slide_index, g_preview_full[APP_LANTERN], g_font, g_font_bold, g_font_slide, g_font_small);
+            } else if (app == APP_SKETCH) {
+                sketch_paint(hdc, rc, g_shapes, g_shape_count, g_shape_sel, g_preview_full[APP_SKETCH], g_font_bold, g_font_small);
+            } else if (app == APP_LEDGER) {
+                ledger_paint_preview(hdc, rc, txt, g_ledger_show_sql, g_font, g_font_bold, g_font_small);
+            } else if (app == APP_SIGMA) {
+                sigma_paint_preview(hdc, rc, txt, g_preview_full[APP_SIGMA], g_font, g_font_bold, g_font_math, g_font_small);
+            } else if (app == APP_LOOM) {
+                loom_paint_preview(hdc, rc, txt, g_preview_full[APP_LOOM], g_font, g_font_bold, g_font_title, g_font_small);
+            }
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -2147,9 +4009,12 @@ static int load_local_file(HWND hwnd, const char *path) {
         g_app_buffers[target_app] = raw;
     }
 
+    if (target_app == APP_TALLY && g_app_buffers[target_app]) {
+        tally_from_csv(&g_tally, g_app_buffers[target_app]);
+    }
     lstrcpynA(g_app_paths[target_app], path, MAX_PATH);
     sync_active_buffer_to_editor();
-    if (g_canvas && app_uses_canvas(target_app)) InvalidateRect(g_canvas, NULL, TRUE);
+    if (g_canvas && app_uses_canvas(target_app)) InvalidateRect(g_canvas, NULL, FALSE);
     update_title_and_status(hwnd, "Loaded from disk");
     return 1;
 }
@@ -2159,14 +4024,26 @@ static int save_local_file(HWND hwnd, const char *path) {
     if (app < 0 || app >= APP_COUNT) return 0;
     sync_editor_to_active_buffer();
     if (app == APP_SKETCH && strstr(path, ".svg")) {
-        char *svg = (char *)malloc(32768);
+        char *svg = (char *)malloc(65536);
         if (!svg) return 0;
-        int len = build_sketch_svg(svg, 32768);
+        int len = sketch_to_svg(g_shapes, g_shape_count, svg, 65536);
         int ok = write_text_file(path, svg, (size_t)len);
         free(svg);
         if (ok) {
             lstrcpynA(g_app_paths[app], path, MAX_PATH);
             update_title_and_status(hwnd, "Saved SVG to disk");
+        }
+        return ok;
+    }
+    if (app == APP_TALLY && strstr(path, ".html")) {
+        char *html = (char *)malloc(65536);
+        if (!html) return 0;
+        int len = tally_to_html(&g_tally, html, 65536);
+        int ok = write_text_file(path, html, (size_t)len);
+        free(html);
+        if (ok) {
+            lstrcpynA(g_app_paths[app], path, MAX_PATH);
+            update_title_and_status(hwnd, "Saved Tally HTML to disk");
         }
         return ok;
     }
@@ -2295,12 +4172,27 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 WS_CHILD | WS_VISIBLE,
                 0, 30, 100, 100, hwnd, (HMENU)(INT_PTR)IDC_HOME, hi, NULL);
 
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < IDC_ACT_COUNT; i++) {
                 g_act_btns[i] = CreateWindowA("BUTTON", APP_ACT_LABELS[0][i],
                     WS_CHILD | BS_PUSHBUTTON,
-                    0, 0, 140, 24, hwnd, (HMENU)(INT_PTR)(IDC_ACT_1 + i), hi, NULL);
-                SendMessageA(g_act_btns[i], WM_SETFONT, (WPARAM)g_font, TRUE);
+                    0, 0, 110, 24, hwnd, (HMENU)(INT_PTR)(IDC_ACT_1 + i), hi, NULL);
+                SendMessageA(g_act_btns[i], WM_SETFONT, (WPARAM)g_font_small, TRUE);
             }
+
+            g_tally_ref = CreateWindowExA(WS_EX_CLIENTEDGE, "STATIC", " A1",
+                WS_CHILD | SS_CENTER | SS_CENTERIMAGE,
+                0, 0, 56, 24, hwnd, (HMENU)(INT_PTR)IDC_TALLY_REF, hi, NULL);
+            SendMessageA(g_tally_ref, WM_SETFONT, (WPARAM)g_font_bold, TRUE);
+
+            g_tally_fx = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
+                WS_CHILD | ES_LEFT | ES_AUTOHSCROLL,
+                0, 0, 200, 24, hwnd, (HMENU)(INT_PTR)IDC_TALLY_FX, hi, NULL);
+            SendMessageA(g_tally_fx, WM_SETFONT, (WPARAM)g_font, TRUE);
+
+            g_tally_apply = CreateWindowA("BUTTON", "Set",
+                WS_CHILD | BS_PUSHBUTTON,
+                0, 0, 60, 24, hwnd, (HMENU)(INT_PTR)IDC_TALLY_APPLY, hi, NULL);
+            SendMessageA(g_tally_apply, WM_SETFONT, (WPARAM)g_font_small, TRUE);
 
             g_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
                 WS_CHILD | WS_VSCROLL | WS_HSCROLL | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN,
@@ -2327,7 +4219,11 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int code = HIWORD(wp);
             if (id == IDC_EDITOR && code == EN_CHANGE && app_uses_canvas(active_app_id())) {
                 sync_editor_to_active_buffer();
-                if (g_canvas) InvalidateRect(g_canvas, NULL, TRUE);
+                if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+                return 0;
+            }
+            if (id == IDC_TALLY_APPLY) {
+                commit_tally_formula_bar(hwnd, 0);
                 return 0;
             }
             if (id == IDM_APP_HOME) {
@@ -2338,7 +4234,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 open_or_focus_app_tab(hwnd, (CrummyAppId)(id - IDM_APP_BASE));
                 return 0;
             }
-            if (id >= IDC_ACT_1 && id <= IDC_ACT_3) {
+            if (id >= IDC_ACT_1 && id <= IDC_ACT_6) {
                 handle_app_action(hwnd, id - IDC_ACT_1);
                 return 0;
             }
@@ -2355,9 +4251,10 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         if (g_app_buffers[app]) free(g_app_buffers[app]);
                         g_app_buffers[app] = dup_str("");
                         g_app_paths[app][0] = '\\0';
-                        if (app == APP_SKETCH) g_shape_count = 0;
+                        if (app == APP_TALLY) tally_clear_all(&g_tally);
+                        if (app == APP_SKETCH) { g_shape_count = 0; g_shape_sel = -1; }
                         sync_active_buffer_to_editor();
-                        if (g_canvas) InvalidateRect(g_canvas, NULL, TRUE);
+                        if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
                         update_title_and_status(hwnd, "New document");
                     }
                     return 0;
@@ -2381,9 +4278,9 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     MessageBoxA(hwnd,
                         "CrummyOffice 1.0 (Win95 - Win11 Native C99 Tabbed Suite)\\r\\n"
                         "Apps: Folio, Tally, Lantern, Sketch, Ledger, Sigma, Loom\\r\\n\\r\\n"
-                        "Ultra-lightweight native Win32 office suite with pinned Main Menu\\r\\n"
-                        "tab, lazy per-tab allocation, Piece Table text engine, and bounded\\r\\n"
-                        "DIB image cache (~2 MB RAM).\\r\\n\\r\\n"
+                        "Features: Interactive Tally grid with in-cell images & formulas,\\r\\n"
+                        "split-pane & full Saved-Document Previews across all 7 apps,\\r\\n"
+                        "pinned Main Menu tab, and ultra-low RAM footprint.\\r\\n\\r\\n"
                         "Licensed under GNU GPL 3.0-or-later\\r\\n"
                         "Copyright (C) 2026 Andrew D. Harris <andrew2325@gmail.com>\\r\\n"
                         "using Gemini. All Glory to God in the Highest.",
@@ -2394,6 +4291,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         }
         case WM_DESTROY:
+            crummy_img_shutdown();
             if (g_font) DeleteObject(g_font);
             if (g_font_bold) DeleteObject(g_font_bold);
             if (g_font_title) DeleteObject(g_font_title);
@@ -2463,9 +4361,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
 
     WNDCLASSA cc;
     memset(&cc, 0, sizeof(cc));
+    cc.style         = CS_DBLCLKS;
     cc.lpfnWndProc   = CanvasWndProc;
     cc.hInstance     = hInst;
-    cc.hCursor       = LoadCursorA(NULL, IDC_CROSS);
+    cc.hCursor       = LoadCursorA(NULL, IDC_ARROW);
     cc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     cc.lpszClassName = "CrummyCanvas";
     RegisterClassA(&cc);
@@ -2481,7 +4380,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     RegisterClassA(&wc);
 
     HWND hwnd = CreateWindowExA(0, wc.lpszClassName, "CrummyOffice - Main Menu",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 980, 680,
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1020, 700,
         NULL, create_main_menu(), hInst, NULL);
 
     if (startup_file[0]) {
@@ -2495,6 +4394,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
 
     MSG msg;
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.hwnd == g_tally_fx && msg.wParam == VK_RETURN) {
+            commit_tally_formula_bar(hwnd, 1);
+            continue;
+        }
         if (msg.message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000)) {
             if (msg.wParam == 'O') { prompt_open_file(hwnd); continue; }
             if (msg.wParam == 'S') { prompt_save_file(hwnd, 0); continue; }
@@ -2518,6 +4421,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
         DispatchMessageA(&msg);
     }
 
+    crummy_img_shutdown();
     pt_free(&g_doc);
     for (int i = 0; i < APP_COUNT; i++) {
         if (g_app_buffers[i]) free(g_app_buffers[i]);
@@ -3315,6 +5219,9 @@ const BUNDLED_PS1_SOURCE_PATHS = [
   'src/image_cache.h',
   'src/image_cache.c',
   'src/odf_stream.c',
+  'src/native_views.h',
+  'src/native_tally.c',
+  'src/native_previews.c',
   'src/main.c',
   'installer/crummyoffice.rc',
   'installer/setup.c',

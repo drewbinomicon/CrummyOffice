@@ -9,7 +9,9 @@ import {
   Circle,
   Diamond,
   Download,
+  Eye,
   Grid,
+  ImagePlus,
   Square,
   Trash2,
   Type,
@@ -32,12 +34,14 @@ const STROKE_SWATCHES = ['#0F172A', '#1D4ED8', '#047857', '#B45309', '#64748B'];
 export function DrawModule({ doc, onChange, chromeMode, onToggleChrome }: DrawModuleProps) {
   const [selectedId, setSelectedId] = useState<string>(doc.shapes[0]?.id || '');
   const [snapGrid, setSnapGrid] = useState<boolean>(true);
+  const [previewSaved, setPreviewSaved] = useState<boolean>(false);
   const [dragState, setDragState] = useState<{
     id: string;
     offsetX: number;
     offsetY: number;
   } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const imgInputRef = useRef<HTMLInputElement>(null);
   const isWin95 = chromeMode === 'win95';
 
   const selected = useMemo(
@@ -76,6 +80,34 @@ export function DrawModule({ doc, onChange, chromeMode, onToggleChrome }: DrawMo
     if (!selected) return;
     onChange({ ...doc, shapes: doc.shapes.filter((s) => s.id !== selected.id) });
     setSelectedId('');
+  }
+
+  function handleInsertImage(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = String(reader.result || '');
+      if (!src) return;
+      const id = `img-${Date.now()}`;
+      const newShape: DrawShape = {
+        id,
+        kind: 'image',
+        x: 100 + (doc.shapes.length % 4) * 24,
+        y: 100 + (doc.shapes.length % 4) * 24,
+        width: 220,
+        height: 150,
+        label: file.name,
+        fill: '#F8FAFC',
+        stroke: '#94A3B8',
+        textColor: '#0F172A',
+        imageSrc: src,
+      };
+      onChange({ ...doc, shapes: [...doc.shapes, newShape] });
+      setSelectedId(id);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   }
 
   function getSvgPoint(e: React.PointerEvent<SVGElement>) {
@@ -168,6 +200,22 @@ export function DrawModule({ doc, onChange, chromeMode, onToggleChrome }: DrawMo
             <span>Label</span>
           </button>
 
+          <input
+            ref={imgInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleInsertImage}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => imgInputRef.current?.click()}
+            className={toolBtn(false)}
+          >
+            <ImagePlus className="w-3.5 h-3.5" />
+            <span>Insert Image</span>
+          </button>
+
           <span className={`h-4 w-px mx-1 ${isWin95 ? 'bg-[#808080]' : 'bg-slate-200'}`} />
 
           <button
@@ -181,6 +229,14 @@ export function DrawModule({ doc, onChange, chromeMode, onToggleChrome }: DrawMo
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setPreviewSaved((v) => !v)}
+            className={toolBtn(previewSaved)}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>{previewSaved ? 'Edit Canvas' : 'Preview as Saved'}</span>
+          </button>
           <button type="button" onClick={onToggleChrome} className={toolBtn(isWin95)}>
             <span>{isWin95 ? 'Win95 Classic' : 'Win11 Neutral'}</span>
           </button>
@@ -380,10 +436,10 @@ export function DrawModule({ doc, onChange, chromeMode, onToggleChrome }: DrawMo
                 </marker>
               </defs>
 
-              <rect width={doc.width} height={doc.height} fill="url(#dotGrid)" />
+              <rect width={doc.width} height={doc.height} fill={previewSaved ? '#ffffff' : 'url(#dotGrid)'} />
 
               {doc.shapes.map((s) => {
-                const isSel = s.id === selectedId;
+                const isSel = !previewSaved && s.id === selectedId;
                 const lines = s.label.split('\n');
                 const cx = s.x + s.width / 2;
                 const cy = s.y + s.height / 2;
@@ -391,11 +447,33 @@ export function DrawModule({ doc, onChange, chromeMode, onToggleChrome }: DrawMo
                 return (
                   <g
                     key={s.id}
-                    onPointerDown={(e) => handlePointerDown(e, s)}
+                    onPointerDown={(e) => {
+                      if (!previewSaved) handlePointerDown(e, s);
+                    }}
                     onClick={(e) => e.stopPropagation()}
-                    className="cursor-move"
+                    className={previewSaved ? '' : 'cursor-move'}
                   >
-                    {s.kind === 'arrow' ? (
+                    {s.kind === 'image' && s.imageSrc ? (
+                      <>
+                        <rect
+                          x={s.x}
+                          y={s.y}
+                          width={s.width}
+                          height={s.height}
+                          fill="#f8fafc"
+                          stroke={isSel ? '#1D4ED8' : s.stroke}
+                          strokeWidth={isSel ? 2.5 : 1}
+                        />
+                        <image
+                          href={s.imageSrc}
+                          x={s.x}
+                          y={s.y}
+                          width={s.width}
+                          height={s.height}
+                          preserveAspectRatio="xMidYMid meet"
+                        />
+                      </>
+                    ) : s.kind === 'arrow' ? (
                       <>
                         <line
                           x1={s.x}
@@ -456,6 +534,7 @@ export function DrawModule({ doc, onChange, chromeMode, onToggleChrome }: DrawMo
                     )}
 
                     {s.kind !== 'arrow' &&
+                      s.kind !== 'image' &&
                       lines.map((line, idx) => (
                         <text
                           key={idx}
