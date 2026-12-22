@@ -1,0 +1,56 @@
+CrummyOffice - Third-Party & Backend Works License Notices
+Copyright (C) 2026 Andrew D. Harris <andrew2325@gmail.com> using Gemini. All Glory to God in the Highest.
+
+CrummyOffice itself is licensed under GNU GPL 3.0-or-later (see LICENSE).
+The following third-party libraries, backend components, and open standards
+are used as backends or runtime foundations for CrummyOffice and remain
+subject to their respective license terms:
+
+1. Web Workspace & File Codec Backends
+   - JSZip (https://stuk.github.io/jszip/)
+     License: Dual-licensed under MIT OR GPL-3.0-or-later
+     Role: Client-side ZIP archive codec for ODF (.odt/.ods/.odp/.odg/.odb/.odf),
+           OOXML (.docx/.xlsx/.pptx), and Loom static site .zip export.
+   - React & ReactDOM (https://react.dev/)
+     License: MIT License
+     Role: Component rendering engine for the interactive web workspace.
+   - Lucide Icons (https://lucide.dev/)
+     License: ISC License
+     Role: Lightweight SVG toolbar iconography.
+   - Tailwind CSS (https://tailwindcss.com/)
+     License: MIT License
+     Role: Utility stylesheet compiler.
+   - Vite & esbuild (https://vite.dev/, https://esbuild.github.io/)
+     License: MIT License
+     Role: Web workspace build and bundling backend.
+
+2. Native Windows 95-11 (Win32 C99) Core & Installer Backends
+   - miniz (https://github.com/richgel999/miniz)
+     License: MIT License
+     Role: Optional single-file DEFLATE/ZIP streaming inflate backend for
+           native ODF/OOXML archives.
+   - Expat XML Parser (https://libexpat.github.io/)
+     License: MIT License
+     Role: Optional streaming SAX XML tokenizer (zero DOM).
+   - SQLite (https://www.sqlite.org/)
+     License: Public Domain (dedicated to the public domain)
+     Role: Optional embedded relational SQL engine for Ledger (.odb/.sql).
+   - md4c (https://github.com/mity/md4c)
+     License: MIT License
+     Role: Optional lightweight C Markdown parser for Folio.
+   - MinGW-w64 Runtime & Win32 API Headers (https://www.mingw-w64.org/)
+     License: Zope Public License (ZPL) 2.1 / Public Domain / Permissive
+     Role: 32-bit PE32 (Win95-11) cross-compilation toolchain and CRT.
+   - NSIS - Nullsoft Scriptable Install System (https://nsis.sourceforge.io/)
+     License: zlib/libpng License (optional installer packager)
+     Role: Optional alternative Windows GUI installer packager.
+
+3. Open Document & Web Specifications Implemented
+   - OASIS OpenDocument Format (ODF 1.3) - .odt, .ods, .odp, .odg, .odb, .odf
+   - ECMA-376 / ISO/IEC 29500 (Office Open XML) - .docx, .xlsx, .pptx
+   - W3C MathML & SVG - Sigma formulas and Sketch vector graphics
+   - Microsoft Compound File Binary (OLE2) public specification - legacy .doc/.xls/.ppt reader
+
+By installing or redistributing CrummyOffice, you agree to comply with
+GNU GPL 3.0-or-later for CrummyOffice and the respective licenses of all
+third-party works used as backends listed above.

@@ -1,0 +1,25 @@
+CrummyOffice - Ultra-Lightweight Office Suite for Windows 95-11
+Includes: Folio, Tally, Lantern, Sketch, Ledger, Sigma, Loom, and Setup
+Copyright (C) 2026 Andrew D. Harris <andrew2325@gmail.com> using Gemini. All Glory to God in the Highest.
+
+SPDX-License-Identifier: GPL-3.0-or-later
+
+This project and all included CrummyOffice applications (Folio, Tally,
+Lantern, Sketch, Ledger, Sigma, Loom, and Setup) are licensed under the
+GNU General Public License, version 3.0 or (at your option) any later
+version (GPL-3.0-or-later), as published by the Free Software Foundation.
+
+Key Terms Summary:
+- Freedom to use, study, share, and modify this software for any purpose.
+- Redistributed binaries or modified versions must preserve this copyright
+  and attribution notice, provide access to the corresponding source code,
+  and be licensed under GPL-3.0-or-later.
+- Provided strictly on an "AS IS" basis without warranty of any kind.
+
+Third-Party & Backend Works:
+CrummyOffice builds upon open-source libraries, toolchains, and open
+document specifications listed in THIRD_PARTY_LICENSES.txt. Those works
+remain governed by their respective licenses.
+
+Official full license text:
+https://www.gnu.org/licenses/gpl-3.0.txt

@@ -1,0 +1,6 @@
+{
+  "name": "FeatherOffice",
+  "description": "Ultra-lightweight office suite for Windows 95–11 with LibreOffice format compatibility, low-RAM lazy image rendering, and native Win32 C99 source kit.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
